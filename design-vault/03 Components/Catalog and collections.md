@@ -1,0 +1,36 @@
+---
+tags: [component]
+packages: [internal/catalog]
+requirements: [M7, M4, NFR-5.4, NFR-5.1]
+---
+# Catalog and collections
+
+## On disk (§6.7, §6.10)
+Catalog pages (type 1) chained from `catalogRoot` via `overflowNext`. Each slot holds one fixed-size record:
+- **Collection** (330 B): `recordType=1 | collectionId u16 | name char[64] | primaryField char[255] | recordCount u64`
+- **Index** (276 B): `recordType=2 | collectionId u16 | indexId u8 | field char[255] | bucketBase u32 | bucketCount u32 | entryBytes u64 | isPrimary u8`
+
+Every collection has exactly one index record with `isPrimary=1, indexId=0`. Names are zero-padded, never truncated: too long ⇒ `400 INVALID NAME`.
+
+## In memory
+`Catalog { byName map[string]*Collection; nextID uint16 }`, `Collection { ID, Name, PrimaryField, RecordCount, BucketBase, BucketCount, EntryBytes, loc: {collPage, collSlot, idxPage, idxSlot} }`.
+Loaded once at open by walking the chain. Readers use it under RLock; only writers (Lock) change it.
+
+### Changing the catalog safely
+A Tx never edits the live `Collection` structs directly. It records a **delta** (`created`, `dropped`, `counters[id] += …`) and rewrites the affected catalog slot bytes in its working-set copy of the catalog page. On successful commit the engine applies the delta to the in-memory catalog. On error the delta is dropped ⇒ "failed request changes nothing". Fixed-size records mean counters are updated by overwriting in place in the copy (no slot moves).
+
+## Operations
+| Op | Steps | Errors |
+|---|---|---|
+| Create | validate name (1–64 chars `[A-Za-z0-9-]`, not `collections`/`health`/`stats`), primaryField (≤ 255 B, default `id`), bucketCount (1..16,777,216, default 64); check not exists; check < 4,096 collections; `AllocRun(bucketCount)` bucket pages (type 2, empty); add 2 catalog records (new catalog page if full) | 400 INVALID NAME, 409 ALREADY EXISTS, 507 LIMIT REACHED |
+| List | iterate map | — |
+| Drop | tombstone both catalog slots (compact catalog page per M3 rule); remove from map on commit. Bucket/overflow pages orphaned (scope M7) | 404 NO COLLECTION |
+| Lookup | map read | 404 NO COLLECTION |
+
+Note `bucketCount=16,777,216` at 4 KiB = 64 GiB of empty pages on create. Allowed by spec; maybe also reject if it would exceed the 16 TiB / u32 page limit ⇒ 507.
+
+## Isolation between collections (M7)
+Pages of collection A are reachable only from A's bucket range and A's chains. Planner only walks A's pages. **Test T-CAT-02** wraps the pager with a page-read tracer and asserts every page read for a query on A is in A's set.
+
+## Counters
+`recordCount` (+1 insert, −k delete) and `entryBytes` (+/− entry size) updated in the same commit group as the data change (§6.10). Load factor = `entryBytes / (bucketCount × (pageSize − 21))`; `/stats` warns above 0.8 (no rebuild, scope M4).
