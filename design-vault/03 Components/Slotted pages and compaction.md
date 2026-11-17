@@ -32,6 +32,18 @@ requirements: [M2, M3]
 ### Overflow pages emptied by compaction
 If a compacted page is an **overflow** page with zero live entries, unlink it: predecessor's `overflowNext = this.overflowNext`. The page becomes an orphan (no free list in scope; documented). A **bucket** page is never unlinked (§6.7).
 
+## Deleting several entries of one page (DELETE with a query)
+Never compact while iterating a page. Per page: evaluate every live slot first, tombstone all matches on the working copy, **then** check `NeedsCompaction()` once. When walking a chain and an overflow page may be unlinked, read its `overflowNext` before unlinking and keep the predecessor's id.
+
+## Decode validation (every page read from disk, and in `FuzzPageDecode`)
+CRC proves the bytes are what was written; these checks prove they make sense, so a bug or a crafted file can't cause an out-of-range slice:
+- `pageType` ∈ {1, 2, 4} for pages we read (3, 5 known but unused ⇒ error if met where data is expected)
+- `21 + 5·slotCount ≤ dataStart ≤ pageSize`; `tombstoneCount ≤ slotCount`
+- `overflowNext == 0` or `0 < overflowNext < pageCount` and ≠ own id
+- every slot: `dataStart ≤ offset`, `offset + length ≤ pageSize`, `length ≥ 1`
+- record entry: `length ≥ 10`, `10 + keyLength ≤ length`, `1 ≤ keyLength ≤ 255`
+- chain walks stop with a corruption error after `pageCount` hops (cycle guard)
+
 ## Updates (PUT)
 Same key ⇒ same bucket chain. Implementation: find the old entry, `Delete` it, then `Insert` the new entry with the normal "first page in chain with room" rule. All inside one Tx, so a crash leaves either old or new, never both (T-IDX-05, T-MOD-01).
 

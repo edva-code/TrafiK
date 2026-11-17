@@ -13,14 +13,14 @@ Milestones are named **MS0–MS6** so they don't clash with requirement IDs M1�
 | MS | Goal | Est. | Area (owner) | Depends on | Done when (exit tests green) |
 |---|---|---|---|---|---|
 | **MS0** Foundations | Layout, CI, `util` (CRC, FNV, errors, faultpoint, flock), `codec` (LE, JSON v2 intake, canonical text, key rules) | 6 h | data & indexing + interface (CI) | — | T-COD-01..05, CI runs `vet` + `-race` |
-| **MS1** Pages | Header create/open/verify, page codec + CRC, slotted page ops, compaction, pager `Get` with `ReadAt`, dirty table, allocation | 10 h | storage & durability | MS0 | T-STO-01..11 |
-| **MS2** Durability | WAL format, `Tx` commit (seal → append → fsync → publish), checkpoint, recovery, clean flag, crash harness | 14 h | storage & durability | MS1 | T-WAL-01..08, crash matrix FP1–FP9 |
-| **MS3** Data | Catalog load/create/drop, primary index insert/find/replace/delete, overflow chains, engine `View`/`Update` API with CRUD methods | 10 h | data & indexing | MS1 (MS2 for crash-safe, can start without) | T-CAT-01..05, T-IDX-01..05 |
-| **MS4** Interface | Parser + planner + executor; all routes, middleware, error mapping, request log, `/health`, `/stats`, graceful shutdown | 12 h | interface & quality | parser: MS0 only. HTTP wiring: MS3 | T-QRY-01..05, T-API-01..09 |
-| **MS5** S1 | RWMutex in `View`/`Update`, reader gauges, demo flags, `cmd/readdemo`, race/stress tests | 6 h | storage & durability + interface | MS3 (lock), MS4 (HTTP demo) | T-CON-01..06, demo prints 16 overlapping |
+| **MS1** Pages | Header create/open/verify, page codec + CRC + decode validation, slotted page ops, compaction, pager `Get` with `ReadAt`, dirty table, allocation + pre-format, **engine skeleton: `DB.mu`, `View`, `Update`, `Tx` working set with an in-memory commit (publish only, no WAL yet)** | 12 h | storage & durability | MS0 | T-STO-01..11 |
+| **MS2** Durability | WAL format, `Tx` commit (seal → append → fsync → publish) with rollback + poison, checkpoint, recovery, clean flag, crash harness | 15 h | storage & durability | MS1 | T-WAL-01..11, crash matrix FP1–FP11 |
+| **MS3** Data | Catalog load/create/drop, primary index insert/find/replace/delete, overflow chains, engine CRUD methods on `View`/`Tx` | 10 h | data & indexing | MS1 (uses the in-memory commit; becomes crash-safe automatically when MS2 lands) | T-CAT-01..07, T-IDX-01..05 |
+| **MS4** Interface | Parser + planner + executor; all routes, middleware, error mapping, request log, `/health`, `/stats`, graceful shutdown | 12 h | interface & quality | parser: MS0 only. HTTP wiring: MS3 | T-QRY-01..06, T-API-01..10 |
+| **MS5** S1 | Reader gauges, `onReadLocked` hook, demo flags, `cmd/readdemo`, race/stress tests (the RWMutex itself already exists from MS1) | 5 h | storage & durability + interface | MS3, MS4 (HTTP demo) | T-CON-01..06, demo prints 16 overlapping |
 | **MS6** Hardening | Fuzz runs, model-based test, 100k benchmark + README numbers, optional LRU, README (bind warning, limits, 501s) | 10 h | interface & quality (+ all) | MS2–MS5 | T-PRF-01..02, T-MOD-01, fuzz 10 min each clean |
 
-Total ≈ 68 h + review time.
+Total ≈ 70 h + review time. The PR-by-PR order is in [[Implementation plan]].
 
 > [!tip] Make S1 cheap by building it in from MS1
 > If MS1–MS3 follow invariants 1, 4 and 5 from [[Architecture overview]] (immutable pages, `ReadAt` only, all access via `View`/`Update`), MS5 is mostly *adding the RWMutex and tests*. If someone writes `f.Seek` or mutates a cached page in MS1, S1 gets expensive later. Reviewers: check for this.

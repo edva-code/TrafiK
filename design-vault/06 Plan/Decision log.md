@@ -46,3 +46,34 @@ Each entry: context → decision → consequences. Add new ones at the bottom; n
 ## ADR-09 Kill-between-write-and-fsync outcome is "all or nothing", not "absent"
 - **Context.** With `kill -9` (not power loss) the kernel still has WAL bytes that were written but not yet fsynced, so a never-acknowledged write can be replayed.
 - **Decision.** Crash tests assert *atomicity* (fully present or fully absent) at that point, and *absence* only for faults before the WAL write. Documented in [[Crash test matrix]].
+
+## ADR-10 Catalog keeps page ids, not slot numbers
+- **Context.** Catalog pages are compacted after drops (M3 rule), which renumbers slots. The in-memory `loc` cached slot numbers.
+- **Decision.** Cache only the catalog page id per record; find the slot by scanning that page for `(recordType, collectionId)`. Collection ids are allocated lowest-free-first.
+- **Consequences.** A few extra byte comparisons per write; no stale-slot overwrite of another collection's counters. T-CAT-06, T-CAT-07.
+
+## ADR-11 Bucket runs are pre-formatted on disk, not logged
+- **Context.** `bucketCount` may be 16,777,216. Logging every empty bucket page means up to 64 GiB of WAL, working set and buffer in one commit group.
+- **Decision.** Create writes sealed empty bucket pages straight to `X.db` at ids ≥ the current `pageCount`, fsyncs, then commits only catalog page + page 0. Invariant 2 is narrowed to pages below the committed `pageCount`.
+- **Consequences.** Create costs O(chunk) memory. A crash before commit leaves ignored trailing bytes (§6.7). One extra fault point (FP10).
+
+## ADR-12 Fail-stop (poison) after the log is touched
+- **Context.** If memory and WAL disagree (fsync error, panic between fsync and publish, failed checkpoint), the next checkpoint would truncate acknowledged data away. Retrying fsync after a failure is known to be unsafe on Linux.
+- **Decision.** A failed append is rolled back by truncating to the group start; any failure that can't be rolled back poisons the DB: 500 for everything, exit non-zero, recover on restart.
+- **Consequences.** Rare I/O errors cost availability, never durability. T-WAL-11.
+
+## ADR-13 WAL: positional writes, contiguous LSNs, truncating reset, missing log = empty
+- **Decision.** Write at a tracked offset; `Reset` truncates; LSN must be previous + 1 or replay stops; groups with LSN ≤ `lastCheckpoint` skipped; a missing or short-header WAL with `cleanShutdown = 0` is an empty log; the WAL is created (and dir-synced) before `cleanShutdown = 0` is written; page 0 is re-read after replay.
+- **Consequences.** Closes the stale-tail and crash-during-open holes. T-WAL-09, T-WAL-10, FP11.
+
+## ADR-14 Startup order: lock → verify → listen → recover
+- **Decision.** Take the `flock` and verify page 0 before binding the port, then serve 503 while recovering. Create = `O_CREATE` + `flock` + initialise if empty (no temp-file rename, so the lock covers creation).
+- **Consequences.** A second process gets "database already open", not "address in use"; T-API-07 can actually observe 503.
+
+## ADR-15 `Or` plans visit buckets, not keys
+- **Decision.** An `Or` of primary-key equalities scans the distinct buckets once each, in ascending order, with the full predicate.
+- **Consequences.** No dedupe needed; result order equals full-scan order, so paging is plan-independent. T-QRY-06.
+
+## ADR-16 Strict URL parameters and JSON-only errors
+- **Decision.** Read endpoints accept only `query`, `limit`, `offset` (once each); mux-level 404/405 are rewritten to JSON; media type parsed with `mime.ParseMediaType`.
+- **Consequences.** An unencoded `&` gives a clear 400 instead of silently wrong results. T-API-10.

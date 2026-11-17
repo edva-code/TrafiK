@@ -39,7 +39,7 @@ Pipeline, all before taking any DB lock:
 | true/false/null | `true` / `false` / `null` |
 | object/array | none (never matches) |
 
-`34.0` → `34`, `3.4e1` → `34`, `-0` → `0`, `1e21` → `1000000000000000000000`. Test table: T-COD-03.
+`34.0` → `34`, `3.4e1` → `34`, `-0` → `0`, `1e21` → `1000000000000000000000`. A number outside float64 range (`1e400`, `ParseFloat` returns `ErrRange`/±Inf) has **no canonical text** (never matches). As a primary key it is `400 INVALID KEY`. Test table: T-COD-03.
 
 ### Primary key rule (§6.5)
 - missing ⇒ `400 MISSING KEY`

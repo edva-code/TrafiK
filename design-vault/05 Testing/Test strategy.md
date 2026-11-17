@@ -57,9 +57,12 @@ tags: [testing]
 | T-WAL-03 | Truncate WAL at **every** byte offset of a 3-group log ⇒ recovered state = prefix of complete groups |
 | T-WAL-04 | Replay twice == replay once (idempotence) |
 | T-WAL-05 | Checkpoint empties WAL; clean close deletes WAL and sets `cleanShutdown=1` |
-| T-WAL-06 | Crash matrix FP1–FP9 ([[Crash test matrix]]) |
+| T-WAL-06 | Crash matrix FP1–FP11 ([[Crash test matrix]]) |
 | T-WAL-07 | Threshold triggers checkpoint; dirty table size bounded |
-| T-WAL-08 | Recovery log line has replayed/discarded counts |
+| T-WAL-08 | Recovery log line has replayed/skipped/discarded counts |
+| T-WAL-09 | Missing or short WAL with `cleanShutdown=0` ⇒ empty log; FP11 |
+| T-WAL-10 | LSN contiguity: stale/non-contiguous entries after the tail never applied; groups with LSN ≤ `lastCheckpoint` skipped |
+| T-WAL-11 | Append error ⇒ WAL rolled back to group start; later commits still recovered. fsync error ⇒ poisoned (500 to all) |
 | T-WAL-F1 | `FuzzWALReader` arbitrary log bytes ⇒ no panic, never applies an unchecked group |
 
 ### Catalog / index
@@ -70,6 +73,8 @@ tags: [testing]
 | T-CAT-03 | Name rules: 64 chars ok / 65 fail, bad chars, reserved names, primaryField 255/256 |
 | T-CAT-04 | 4,096 collections ok, 4,097th ⇒ 507 (use 512 B pages + bucketCount 1 to keep it fast) |
 | T-CAT-05 | `recordCount`/`entryBytes` correct after crash at every fault point |
+| T-CAT-06 | Catalog page compaction: create 12 collections in one catalog page, drop 9 (compaction), insert into the remaining 3 ⇒ each one's counters correct, others' records untouched, survives reopen |
+| T-CAT-07 | Create with large `bucketCount` (e.g. 262,144 at 512 B) keeps heap bounded (no WAL images for buckets); FP10; collection ids reused lowest-first after drops |
 | T-IDX-01 | Record lands in `bucketBase + hash % bucketCount` (worked example) |
 | T-IDX-02 | Duplicate (`42` vs `"42"`) ⇒ 409; missing ⇒ 400 |
 | T-IDX-03 | Lookup page reads equal at 1k and 100k records (tracer), excluding chain length |
@@ -84,6 +89,7 @@ tags: [testing]
 | T-QRY-03 | Planner: primary-index vs full-scan for each AST shape; `plan` string in response |
 | T-QRY-04 | limit default 100, 0 and 10001 rejected, offset beyond total ⇒ empty records, correct `total` |
 | T-QRY-05 | `age=34` matches 34, 34.0 and `"34"`; case-sensitive strings; missing field never matches |
+| T-QRY-06 | Plan equivalence: for random queries, `primary-index` result list (order included) == full-scan result list; `Or` of primary keys pages identically under both plans |
 | T-QRY-F1 | `FuzzParse` no panic, positions in range |
 | T-API-01 | Every endpoint happy path, exact envelopes from §7.3 |
 | T-API-02 | Every §7.4 error code reachable and correct status |
@@ -94,12 +100,13 @@ tags: [testing]
 | T-API-07 | 503 RECOVERING while ready flag false |
 | T-API-08 | SIGINT ⇒ graceful shutdown, clean flag, single file left |
 | T-API-09 | Default bind is 127.0.0.1 |
+| T-API-10 | Unknown/repeated URL params ⇒ 400 with hint; mux 404/405 are JSON; `application/json; charset=utf-8` accepted |
 
 ### Concurrency (S1)
 | ID | What |
 |---|---|
 | T-CON-01 | **Rendezvous proof**: 16 readers must all be inside `View` at once (see [[Concurrent readers demo]] §1) |
-| T-CON-02 | Atomic visibility: writer deletes/inserts batches of 100 in one request while 16 readers loop; every reader-observed `total` is a multiple of 100 |
+| T-CON-02 | Atomic visibility: seed records in groups of 100 sharing `batch=k`. Engine level: writer inserts a group of 100 in **one `Update`** or deletes `batch=k`. HTTP level: only `DELETE ?query=batch=k`, since POST inserts one record. 16 readers loop; every observed `total` is a multiple of 100 |
 | T-CON-03 | Writer not starved: continuous 16-reader load, 50 writes complete within a bound |
 | T-CON-04 | `-race` stress: 30 s mixed random ops (16 readers, 1–4 writers) + model check at end |
 | T-CON-05 | LRU under 32 goroutines: no race, counters consistent, size ≤ cap |

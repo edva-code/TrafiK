@@ -14,7 +14,7 @@ Design and plan for the TrafiK implementation of the *Non-relational database ma
 ## Read in this order
 1. [[Scope and deltas]] — what we build, what we simplify, what changed since the scope PDF
 2. [[Requirements traceability]] — every in-scope requirement → package → design note → test → milestone
-3. [[Architecture overview]] — packages, layering, the request lifecycle, the five invariants
+3. [[Architecture overview]] — packages, layering, the request lifecycle, the six invariants
 4. Component designs
    - [[Codec and util]]
    - [[Pager and file format]]
@@ -28,7 +28,7 @@ Design and plan for the TrafiK implementation of the *Non-relational database ma
    - [[Concurrency and locking]] ← S1, the new requirement
 5. Diagrams: [[Component diagram]] · [[Read path sequence]] · [[Write path sequence]] · [[Lock state machine]] · [[Recovery sequence]] · [[Page layout]]
 6. [[Test strategy]] · [[Crash test matrix]] · [[Concurrent readers demo]]
-7. [[Milestone plan]] · [[Decision log]] · [[Go project layout]]
+7. [[Implementation plan]] (build order, PR by PR) · [[Milestone plan]] · [[Decision log]] · [[Go project layout]]
 
 ## The system in one paragraph
 One Go binary, `trafikd -db people.db`, serves HTTP on `127.0.0.1:7070`. All data lives in one file of fixed-size pages. Each collection has a fixed-size hash table of *bucket pages* holding the JSON records themselves, with overflow chains. Every write builds private page copies, logs whole page images plus a commit entry to `people.db.wal`, `fsync`s, then publishes the pages to an in-memory dirty table; the database file is only written at a checkpoint. A single database-level `sync.RWMutex` lets **any number of readers run together** while writers run one at a time (S1 + W3). Because published pages are never mutated, readers need no per-page locks.
@@ -37,3 +37,5 @@ One Go binary, `trafikd -db people.db`, serves HTTP on `127.0.0.1:7070`. All dat
 - [ ] Final submission / demo date. [[Milestone plan]] assumes **Sun 20 Dec**; there's a cut line if it is earlier.
 - [ ] Confirm with the lecturer that the S1 demo format in [[Concurrent readers demo]] is what they want to see.
 - [ ] Confirm the clean-page LRU cache is wanted (it's optional; see [[Page cache]]).
+- [ ] **Put the DBMS spec (`PSP_database.pdf`) in the repo.** `TrafiK Technical Specification.pdf` in the repo root is the *transit app* spec, not the DBMS spec, so every §6.x/§7.x reference in this vault is currently unverifiable from the repo.
+- [ ] Check against §6.5/§7.1 (see [[Implementation plan]] §0, spec questions Q1–Q3): are query *values* canonicalised (`age=34.0`)? Is whitespace allowed around `=`? Is `primaryField` restricted to the query field grammar?

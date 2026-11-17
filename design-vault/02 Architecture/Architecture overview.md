@@ -29,12 +29,13 @@ We follow §6.1 but add an `engine` package as the single owner of the database 
 > [!note] Why `wal` is *below* `storage`
 > §6.1 puts `wal` under `storage` so "no page write can bypass it". We keep that: only the pager's `Commit` and `Checkpoint` write pages, and both go through `wal` first.
 
-## The five invariants (pin these to the wall)
+## The six invariants (pin these to the wall)
 1. **Published pages are immutable.** A `*Page` reachable from the dirty table or cache is never modified. A writer copies it into its working set first (copy-on-write). This is what lets readers run without page locks.
-2. **WAL before data.** No byte reaches `X.db` unless the commit group containing that page image has been `fsync`ed to `X.db.wal`.
+2. **WAL before data.** No byte reaches a page of `X.db` whose id is below the committed `pageCount` unless the commit group containing that page image has been `fsync`ed to `X.db.wal`. The single deliberate exception is *pre-formatting* a new collection's bucket run at ids ≥ `pageCount` (ADR-11): those bytes are not part of the database until the commit that raises `pageCount`, so a crash leaves them as ignored trailing bytes (§6.7: "later bytes in the file are ignored").
 3. **Ack after fsync.** The HTTP response for a write is sent only after `wal.Append` returned from `fsync` (M8, NFR 5.2).
 4. **All file I/O is positional.** Only `ReadAt`/`WriteAt` (pread/pwrite) on the db file. No `Seek`, no `Read`, no `Write` on it. The shared file offset then does not exist as shared state.
 5. **One lock decides who runs.** Readers hold `db.mu.RLock()` for the whole request; a writer holds `db.mu.Lock()` from planning to after publish (and checkpoint, if triggered). Nothing else blocks across I/O.
+6. **Fail-stop after the log.** If anything goes wrong once a commit group has started reaching the WAL and cannot be cleanly rolled back (append error whose truncate fails, any `fsync` error, a panic between fsync and publish, any checkpoint I/O error), the DB enters the **poisoned** state: every later request gets `500 INTERNAL`, the process logs and exits non-zero, and the next start recovers from the WAL. An `fsync` is never retried (ADR-12). Otherwise memory and log disagree, and the next checkpoint would truncate acknowledged data away.
 
 ## Request lifecycle
 ### Read (`GET /{collection}?query=…`)
@@ -56,7 +57,13 @@ We follow §6.1 but add an `engine` package as the single owner of the database 
 7. Unlock, respond. Details: [[Write path sequence]].
 
 ## Process lifecycle
-`Opening → (Recovering) → Ready → Closing → Closed`. While `Recovering` the HTTP server (if already listening) returns `503 RECOVERING`. On SIGINT/SIGTERM: `http.Server.Shutdown` drains requests, then `db.Close()` takes Lock, checkpoints, sets `cleanShutdown=1`, fsyncs, deletes the WAL, releases `flock`. See [[Recovery sequence]] and [[Lock state machine]].
+`Opening → (Recovering) → Ready → Closing → Closed` (+ `Poisoned`, terminal). Startup order is fixed (ADR-14):
+1. Open/create `X.db` and take the `flock` **before** binding the port, so a second process fails with "already open", not "address in use" (T-STO-11).
+2. Verify page 0 (magic, version, page size, header CRC). Failures exit immediately.
+3. Bind the listener and start serving; the ready gate answers `503 RECOVERING` (only `/health` answers 200).
+4. Run recovery (if `cleanShutdown == 0`), load the catalog, then set `ready`.
+
+While `Recovering` the API returns `503 RECOVERING`. On SIGINT/SIGTERM: `http.Server.Shutdown` drains requests, then `db.Close()` takes Lock, checkpoints, sets `cleanShutdown=1`, fsyncs, deletes the WAL, releases `flock`. See [[Recovery sequence]] and [[Lock state machine]].
 
 ## Technology choices (Go 1.27)
 | Need | Choice | Note |

@@ -13,7 +13,12 @@ Catalog pages (type 1) chained from `catalogRoot` via `overflowNext`. Each slot 
 Every collection has exactly one index record with `isPrimary=1, indexId=0`. Names are zero-padded, never truncated: too long ⇒ `400 INVALID NAME`.
 
 ## In memory
-`Catalog { byName map[string]*Collection; nextID uint16 }`, `Collection { ID, Name, PrimaryField, RecordCount, BucketBase, BucketCount, EntryBytes, loc: {collPage, collSlot, idxPage, idxSlot} }`.
+`Catalog { byName map[string]*Collection }`, `Collection { ID, Name, PrimaryField, RecordCount, BucketBase, BucketCount, EntryBytes, loc: {collPage, idxPage} }`.
+
+> [!warning] Store the catalog **page**, never the slot
+> Slot numbers change when a catalog page is compacted (after drops, M3 rule), so a cached slot would make the next counter update overwrite another collection's record. Keep only the page id, and find the slot by scanning that page for `(recordType, collectionId)`. A catalog page holds at most 12 records at 4 KiB (1 at 512 B), so the scan is trivial. Records never move between pages, because compaction is in-page. Catalog pages are never unlinked.
+
+**Collection ids.** `collectionId` is u16 and not persisted as a counter. On create, pick the **lowest id not used by a live collection** (≤ 4,096 live ⇒ always found). A "max + 1" counter would overflow after enough create/drop cycles.
 Loaded once at open by walking the chain. Readers use it under RLock; only writers (Lock) change it.
 
 ### Changing the catalog safely
@@ -22,12 +27,12 @@ A Tx never edits the live `Collection` structs directly. It records a **delta** 
 ## Operations
 | Op | Steps | Errors |
 |---|---|---|
-| Create | validate name (1–64 chars `[A-Za-z0-9-]`, not `collections`/`health`/`stats`), primaryField (≤ 255 B, default `id`), bucketCount (1..16,777,216, default 64); check not exists; check < 4,096 collections; `AllocRun(bucketCount)` bucket pages (type 2, empty); add 2 catalog records (new catalog page if full) | 400 INVALID NAME, 409 ALREADY EXISTS, 507 LIMIT REACHED |
+| Create | validate name (1–64 chars `[A-Za-z0-9-]`, not `collections`/`health`/`stats`), primaryField (1–255 B, default `id`; **must match the query field grammar `[A-Za-z0-9_]+`**, otherwise the key could never be queried and `primary-index` never used — confirm against spec, Q3), bucketCount (1..16,777,216, default 64); check not exists; check < 4,096 collections; `PreformatRun(bucketCount)` bucket pages (type 2, empty, written straight to the file, see [[Pager and file format]] § Allocation); add 2 catalog records (new catalog page via `Alloc` if full) | 400 INVALID NAME, 409 ALREADY EXISTS, 507 LIMIT REACHED |
 | List | iterate map | — |
 | Drop | tombstone both catalog slots (compact catalog page per M3 rule); remove from map on commit. Bucket/overflow pages orphaned (scope M7) | 404 NO COLLECTION |
 | Lookup | map read | 404 NO COLLECTION |
 
-Note `bucketCount=16,777,216` at 4 KiB = 64 GiB of empty pages on create. Allowed by spec; maybe also reject if it would exceed the 16 TiB / u32 page limit ⇒ 507.
+Note `bucketCount=16,777,216` at 4 KiB = 64 GiB of empty pages on create. Allowed by spec. This is exactly why bucket pages are pre-formatted on disk and not logged (ADR-11): logging them would need 64 GiB of WAL and memory. Reject with 507 if `pageCount + bucketCount` would exceed the u32 page limit. Create holds the exclusive lock for the whole pre-format (seconds to minutes for huge counts); documented.
 
 ## Isolation between collections (M7)
 Pages of collection A are reachable only from A's bucket range and A's chains. Planner only walks A's pages. **Test T-CAT-02** wraps the pager with a page-read tracer and asserts every page read for a query on A is in A's set.

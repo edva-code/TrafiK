@@ -15,10 +15,10 @@ Status legend: ✅ full · 🟡 simplified (see [[Scope and deltas]]) · ❌ out
 | M3 | Delete = flag + counter without rewrite; deleted never returned; compact at 70 % freeing space, preserving live records | ✅ | [[Slotted pages and compaction]] | storage, index | T-STO-07, T-STO-08, T-STO-09, T-IDX-05 | MS1, MS3 |
 | M4 | Hash primary index: duplicate/missing key rejected; constant page reads per lookup (+ chain) | 🟡 fixed bucket count, no rebuild | [[Primary hash index]] | index | T-COD-01, T-COD-05, T-IDX-01, T-IDX-02, T-IDX-03, T-IDX-04 | MS3 |
 | M5 | Secondary hash indexes | ❌ | catalog keeps `IndexMeta` format; endpoints 501 | — | T-API-02 (501 path) | — |
-| M6 | CRUD over HTTP+JSON; query `=`, `&`, `\|`, `()`; malformed query ⇒ 400 with position, no change; limit/offset paging | 🟡 no escapes, no dotted fields | [[Query language and planner]], [[HTTP API]] | api, query, codec | T-QRY-01..05, T-QRY-F1, T-COD-03, T-COD-04, T-COD-F1, T-API-01..04 | MS4 |
-| M7 | Create/list/drop collections at runtime; isolation; same field names don't interfere | 🟡 dropped pages not reused | [[Catalog and collections]] | catalog | T-CAT-01, T-CAT-02, T-CAT-03, T-CAT-04 | MS3 |
+| M6 | CRUD over HTTP+JSON; query `=`, `&`, `\|`, `()`; malformed query ⇒ 400 with position, no change; limit/offset paging | 🟡 no escapes, no dotted fields | [[Query language and planner]], [[HTTP API]] | api, query, codec | T-QRY-01..06, T-QRY-F1, T-COD-03, T-COD-04, T-COD-F1, T-API-01..04, T-API-10 | MS4 |
+| M7 | Create/list/drop collections at runtime; isolation; same field names don't interfere | 🟡 dropped pages not reused | [[Catalog and collections]] | catalog | T-CAT-01, T-CAT-02, T-CAT-03, T-CAT-04, T-CAT-06, T-CAT-07 | MS3 |
 | M8 | Acknowledged write survives restart; data present after clean shutdown | ✅ | [[WAL, checkpoints and recovery]] | storage, wal, engine | T-WAL-05, T-WAL-06 (FP3, FP4), T-MOD-01 | MS2 |
-| M9 | WAL before db file; kill ⇒ acked present, unacked absent; no half page; checkpoint empties log | 🟡 no-steal; kill-based tests | [[WAL, checkpoints and recovery]], [[Crash test matrix]] | wal, storage, engine | T-WAL-01..08, T-WAL-F1, T-CAT-05 | MS2 |
+| M9 | WAL before db file; kill ⇒ acked present, unacked absent; no half page; checkpoint empties log | 🟡 no-steal; kill-based tests | [[WAL, checkpoints and recovery]], [[Crash test matrix]] | wal, storage, engine | T-WAL-01..11, T-WAL-F1, T-CAT-05 | MS2 |
 | M10 | Cross-platform | ❌ dropped (Linux only) | LE/UTF-8 format kept per §6.7 | codec | T-STO-03 (format is still byte-exact) | — |
 | **S1** | **Reads concurrent, writes serialised; ≥ 10 concurrent reads demonstrated** | ✅ **new** | [[Concurrency and locking]], [[Page cache]], [[Concurrent readers demo]] | engine, storage | T-CON-01..06, T-API-06 | MS5 |
 | S2 | Result caching | ❌ | — | — | — | — |
@@ -47,7 +47,8 @@ Status legend: ✅ full · 🟡 simplified (see [[Scope and deltas]]) · ❌ out
 | 5.3d | One process per db via advisory lock, immediate clear failure | ✅ | `syscall.Flock` | util | T-STO-11 | MS1 |
 | 5.4 | Limits table (page size, 16 TiB, record ≤ page, 4,096 collections, field 255 B, body 256 KiB) with codes | ✅ | each component | all | T-STO-02, T-STO-10, T-CAT-03, T-CAT-04, T-API-03 | MS1–MS4 |
 | 5.4m | Memory bounded (128 MiB with 64 MiB cache) | 🟡 bounded by checkpoint threshold (+ LRU if built) | [[Page cache]] | storage | T-WAL-07, T-CON-05 | MS6 |
-| 5.5a | No input crashes the server; error has status + code + message | ✅ | [[HTTP API]] middleware | api | T-API-02, all fuzz targets | MS4, MS6 |
+| 5.5a | No input crashes the server; error has status + code + message | ✅ | [[HTTP API]] middleware | api | T-API-02, T-API-10, all fuzz targets | MS4, MS6 |
+| 5.2d | Post-log failure never loses acknowledged data (fail-stop, invariant 6) | ✅ added | [[WAL, checkpoints and recovery]] | wal, engine | T-WAL-11 | MS2 |
 | 5.5b | Corruption detected (magic, version, checksums), file refused | ✅ | [[Pager and file format]] | storage, wal | T-STO-04, Crash matrix corruption cases | MS1, MS2 |
 | 5.5c | Every request logged with plan; recovery logged with counts | ✅ | [[HTTP API]], [[WAL, checkpoints and recovery]] | api, engine | T-API-05, T-WAL-08 | MS2, MS4 |
 | 5.5d | Loopback by default, warning documented; names are data not paths | ✅ | [[HTTP API]] | api | T-API-09, T-CAT-03 | MS4 |

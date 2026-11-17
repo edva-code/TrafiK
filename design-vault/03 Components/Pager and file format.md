@@ -36,18 +36,24 @@ Page types used: 1 catalog, 2 primary bucket, 4 overflow. (3 secondary and 5 fre
 ## Pager operations
 | Op | Who calls it | Lock held by caller | Behaviour |
 |---|---|---|---|
-| `Create(path, pageSize)` | `engine.Open` when file missing | — | Write page 0 + page 1 (empty catalog page), fsync file **and parent directory**. |
-| `Open(path)` | `engine.Open` | — | `flock`, read page 0, verify magic/version/size/CRC. |
-| `Get(id) (*Page, error)` | readers and Tx | RLock or Lock | `id ≥ pageCount` ⇒ error. Look up **dirty table** → **LRU** → `f.ReadAt(buf, id*pageSize)`, verify `pageId` field and CRC ⇒ corruption error if wrong. Insert clean page into LRU. |
+| `Open(path, pageSizeFlag)` | `engine.Open` | — | `OpenFile(O_RDWR\|O_CREATE, 0644)`, **then `flock`** (lock before looking at the contents, so two processes can't both initialise). If size == 0 ⇒ *initialise*: write page 0 + page 1 (empty catalog page) in one `WriteAt`, fsync file **and parent directory**. Else read page 0, verify magic/version/size/CRC. A non-empty file with an invalid header is refused ("corrupt or incompletely created; if you just created it, delete it"); never auto-delete. If `-page-size` was given and differs from the file's ⇒ refuse with a clear message. |
+| `Get(id) (*Page, error)` | readers and Tx | RLock or Lock | `id ≥ pageCount` ⇒ error. Look up **dirty table** → **LRU** → `f.ReadAt(buf, id*pageSize)` (short read / `io.EOF` ⇒ corruption), verify `pageId` field and CRC, then **structural validation** (see [[Slotted pages and compaction]] § Decode validation) ⇒ corruption error if anything is wrong. Insert clean page into LRU. |
 | `Publish(pages)` | `Tx.Commit` after WAL fsync | Lock | Put each page into dirty table (replacing pointer). Drop any LRU copy of the same id. |
-| `Checkpoint()` | engine | Lock | `WriteAt` every dirty page (sorted by id for sequential I/O), `f.Sync()`, update header `lastCheckpoint`, write + sync header, then `wal.Reset()`, then move dirty pages into LRU / drop them. |
+| `Checkpoint()` | engine | Lock | `WriteAt` every dirty page **except page 0** (sorted by id for sequential I/O), `f.Sync()`, then write page 0 from the *in-memory* header with `lastCheckpoint = last LSN` and sync, then `wal.Reset()`, then move dirty pages into LRU / drop them. Any I/O error ⇒ poisoned (invariant 6); the WAL is never reset after a failed step. |
 | `Close()` | engine | Lock | Checkpoint, set `cleanShutdown=1`, write + sync header, delete WAL, fsync dir, unlock file. |
 
 ### Who reads the dirty table concurrently?
 Readers (under RLock) read the `dirty` map; only `Publish`/`Checkpoint` write it and they run under the exclusive lock. A Go map is safe for **concurrent reads with no writer**, and the RWMutex guarantees there's no writer while readers run. So the dirty map needs **no extra mutex**. The LRU is different: a *read* (hit) mutates recency, so it needs its own mutex; see [[Page cache]].
 
 ## Allocation (no free list)
-`Tx.Alloc(type)` = take `hdr.pageCount`, increment it in the tx's header copy, create a zeroed page in the working set with `dataStart = pageSize`. Page 0 joins the working set so the new `pageCount` is logged in the same commit group (§6.9). `AllocRun(n)` for a new collection's bucket pages works the same way, contiguous.
+`Tx.Alloc(type)` = take `hdr.pageCount`, increment it in the tx's header copy, create a zeroed page in the working set with `dataStart = pageSize`. Page 0 joins the working set so the new `pageCount` is logged in the same commit group (§6.9).
+
+`Tx.PreformatRun(n, type)` for a new collection's bucket pages is **different** (ADR-11), because `bucketCount` may be up to 16,777,216 (64 GiB at 4 KiB) and must not go through the working set or the WAL:
+1. `base = tx.hdr.pageCount`; check `base + n ≤ 2^32 − 1` else `507 LIMIT REACHED`.
+2. Stream empty, sealed bucket pages (`pageId`, type 2, `dataStart = pageSize`, CRC) to `X.db` at ids `base … base+n−1` with `WriteAt` in chunks (e.g. 1 MiB); memory stays O(chunk).
+3. `f.Sync()` the db file (`faultpoint "create.after-preformat"`).
+4. `tx.hdr.pageCount += n`; page 0 joins the working set. Only the normal commit (catalog page + page 0) makes the run part of the database.
+A crash or error before the commit leaves bytes at ids ≥ the durable `pageCount`, which are ignored and later overwritten. Pre-formatted pages are clean (on disk), so they never enter the dirty table. Pre-format must run **before** any `Alloc` in the same Tx so the ids don't overlap.
 
 Limit: `pageCount` is u32 ⇒ 16 TiB at 4 KiB. Overflow ⇒ `507 LIMIT REACHED`.
 

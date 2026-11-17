@@ -16,7 +16,7 @@ Each record entry starts with `keyHash`, so non-matching entries are skipped by 
 |---|---|---|
 | `Find(key)` | walk chain; for each live slot with equal `keyHash` and equal key bytes ⇒ return | 1 + chain length |
 | `Insert(key, payload)` | walk **whole** chain: (a) duplicate ⇒ `409 DUPLICATE KEY`; (b) remember first page where `n+5 ≤ free` (or where compaction would make room). If none ⇒ `Alloc(overflow)`, link from last page. Insert into chosen page (copy-on-write). | 1 + chain |
-| `Delete(key)` | Find ⇒ tombstone in a working copy ⇒ compact if ≥ 70% ⇒ unlink if empty overflow | 1 + chain |
+| `Delete(key)` | Find (keeping the predecessor page id) ⇒ tombstone in a working copy ⇒ compact if ≥ 70% ⇒ unlink if empty overflow (predecessor becomes writable too) | 1 + chain |
 | `Replace(key, payload)` | Find (absent ⇒ `404 NO RECORD`) ⇒ Delete ⇒ Insert | 1 + chain |
 | `ScanBucket(b, fn)` | iterate live entries across the chain | chain |
 | `ScanAll(fn)` | `for b in 0..bucketCount-1: ScanBucket(b)` — the `full-scan` plan | all pages of the collection |

@@ -23,6 +23,8 @@ tags: [testing, m9]
 | FP7 | `ckpt.after-truncate` | after WAL reset, before clearing dirty table | everything present, WAL empty |
 | FP8 | `recovery.mid-replay` | during replay of group k (run recovery as child, crash, recover again) | same result as uninterrupted recovery |
 | FP9 | `close.before-clean-flag` | clean close after checkpoint, before `cleanShutdown=1` | everything present; next open runs (empty) recovery |
+| FP10 | `create.after-preformat` | collection create, bucket run written + synced, before WAL append | collection **absent**; trailing bytes ignored; a following create reuses the same page ids and works |
+| FP11 | `open.before-wal-create` | open, after clean WAL delete, before the new WAL exists (cleanShutdown still 1) and variant after `cleanShutdown=0` written with WAL missing | next open succeeds; missing WAL treated as empty |
 
 ## Non-fault-point corruption cases
 | Case | Setup | Expected |
@@ -31,6 +33,10 @@ tags: [testing, m9]
 | Bad entry checksum | flip one payload byte of group 2 of 3 | group 1 applied; 2 and 3 discarded |
 | Torn data page | after FP5, overwrite a page in `X.db` with garbage | repaired from WAL image |
 | Wrong WAL pageSize | WAL header from a 8 KiB db beside a 4 KiB db | open refused, clear message |
+| WAL shorter than its header | `cleanShutdown=0`, WAL truncated to 0..11 bytes | treated as empty log, open succeeds |
+| Stale entries after the tail | append a valid-checksum group with a non-contiguous LSN after the real tail | stale group not applied |
+| Append error | test hook makes the WAL `WriteAt` fail mid-group (not exit) | request fails, WAL truncated back; next write + crash ⇒ next write recovered (T-WAL-11) |
+| fsync error | test hook makes WAL `Sync` fail | DB poisoned, all requests 500, restart recovers |
 | Bad db magic / version / header CRC | edit bytes 0, 8 or 35 | open refused |
 
 ## Invariants checked after **every** case
