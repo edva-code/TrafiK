@@ -28,7 +28,7 @@ Design and plan for the TrafiK implementation of the *Non-relational database ma
    - [[Concurrency and locking]] ← S1, the new requirement
 5. Diagrams: [[Component diagram]] · [[Read path sequence]] · [[Write path sequence]] · [[Lock state machine]] · [[Recovery sequence]] · [[Page layout]]
 6. [[Test strategy]] · [[Crash test matrix]] · [[Concurrent readers demo]]
-7. [[Implementation plan]] (build order, PR by PR) · [[Milestone plan]] · [[Decision log]] · [[Go project layout]]
+7. [[Step-by-step build plan]] (70 one-sitting steps, what each person makes) · [[Implementation plan]] (build order, PR by PR) · [[Milestone plan]] · [[Decision log]] · [[Go project layout]]
 
 ## The system in one paragraph
 One Go binary, `trafikd -db people.db`, serves HTTP on `127.0.0.1:7070`. All data lives in one file of fixed-size pages. Each collection has a fixed-size hash table of *bucket pages* holding the JSON records themselves, with overflow chains. Every write builds private page copies, logs whole page images plus a commit entry to `people.db.wal`, `fsync`s, then publishes the pages to an in-memory dirty table; the database file is only written at a checkpoint. A single database-level `sync.RWMutex` lets **any number of readers run together** while writers run one at a time (S1 + W3). Because published pages are never mutated, readers need no per-page locks.

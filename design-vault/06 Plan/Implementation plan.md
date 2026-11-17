@@ -4,7 +4,7 @@ updated: 2026-12-07
 ---
 # Implementation plan (PR by PR)
 
-The order to build the database in, one reviewable PR at a time. Every step names its owner area, what it depends on, what goes in it, and the tests that must be green before merge. Design details live in the component notes; this note only sequences them. Milestone grouping and dates: [[Milestone plan]]. Decisions referenced as ADR-n: [[Decision log]].
+The order to build the database in, one reviewable PR at a time. Every step names its owner area, what it depends on, what goes in it, and the tests that must be green before merge. Design details live in the component notes; this note only sequences them. Milestone grouping and dates: [[Milestone plan]]. The detailed one-sitting steps are in [[Step-by-step build plan]]. Decisions referenced as ADR-n: [[Decision log]].
 
 **Owners (scope PDF areas):** **SD** storage & durability · **DI** data & indexing · **IQ** interface & quality.
 **Three parallel tracks:** SD builds pages → WAL; DI builds codec → catalog/index; IQ builds CI → parser → HTTP. They meet at the engine API agreed in step 0.
