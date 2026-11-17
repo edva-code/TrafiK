@@ -33,6 +33,8 @@ flowchart LR
     h --> s --> f --> d
 ```
 
+Spec check (step 0.2, 8 Dec): the page header field order and widths and the slot and entry layout were checked against §6.7 and match.
+
 ## Worked example (§6.8, verified)
 Insert `{"id":"42","name":"John","surname":"Doe","age":34}` into a collection with 64 buckets.
 - Compact JSON = 50 B, key `42` = 2 B ⇒ entry 10 + 2 + 50 = **62 B**, + 5 B slot.

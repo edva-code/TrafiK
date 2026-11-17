@@ -1,0 +1,7 @@
+{
+  // The project is Linux-only (syscall.Flock); check code as Linux code in the editor.
+  // Builds and tests run in WSL: wsl bash -lc "go test -race ./..."
+  "go.toolsEnvVars": {
+    "GOOS": "linux"
+  }
+}

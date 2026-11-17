@@ -64,6 +64,13 @@ Status legend: ✅ full · 🟡 simplified (see [[Scope and deltas]]) · ❌ out
 | Status/error codes: QUERY_SYNTAX, INVALID_JSON, MISSING_KEY, INVALID_KEY, INVALID_NAME, MISSING_QUERY, NO_COLLECTION, NO_RECORD, DUPLICATE_KEY, ALREADY_EXISTS, RECORD_TOO_LARGE, INTERNAL, RECOVERING, LIMIT_REACHED, 415 | T-API-02, T-API-07 |
 | `/health`, `/stats` (reduced + `readersActive`, `readersMax`) | T-API-01, T-CON-06 |
 
+> [!check] Spec check (step 0.2, 8 Dec)
+> Checked against the §7.4 table, read with its underscores restored. Each status matches: 400 for QUERY_SYNTAX, INVALID_JSON, MISSING_KEY and MISSING_QUERY; 404 for NO_COLLECTION and NO_RECORD; 409 for DUPLICATE_KEY and ALREADY_EXISTS; 413 for RECORD_TOO_LARGE (record over one page, or body over 256 KiB); 500 INTERNAL; 503 RECOVERING; 507 LIMIT_REACHED.
+> - `INVALID_KEY` and `INVALID_NAME` are missing from the §7.4 table, but the spec defines both in its text: INVALID_KEY in §6.5 and INVALID_NAME in §6.10 and §7. Both are 400. We keep them.
+> - `UNINDEXABLE_FIELD` (400) is deliberately absent, because index create answers 501 (M5 out of scope).
+> - The spec gives **415 without a code string**, and our own 405, 501 and catch-all 404 have none either. They need names; see the open question in [[00 Home]].
+> - The route count matches: 10 routes in §7.3 plus `/health` and `/stats` makes 12.
+
 ## Coverage check
 - Every in-scope row has ≥ 1 test and exactly one milestone owner. ✔
 - Every test ID in [[Test strategy]] appears in this note at least once. *(Re-check when adding tests.)*

@@ -16,6 +16,9 @@ requirements: [M8, M9, NFR-5.2, NFR-5.5]
 - `Reset()` = `Truncate(headerSize)` + `Sync()`. It must truncate, not just rewind: stale entries past the new tail must not exist.
 - Creating the WAL: write header, `Sync()`, fsync the parent directory.
 
+> [!check] Spec check (step 0.2, 8 Dec)
+> Checked against §6.7 and §6.9. Log header offsets are 0 magic and 8 `pageSize` (12 B). Entry offsets are 0 `lsn`, 8 `pageId`, 12 `entryType`, 13 `payloadLen`, 17 `checksum`, 21 payload. The checksum covers bytes 0–16 plus the payload. These all match. The §6.9 rules also match: images first, then a commit entry carrying the image count, flush, then answer; recovery stops at the first short or bad entry; LSNs continue from `lastCheckpoint`. The vault deviates in two places. It is stricter: LSNs are contiguous, where the spec only requires them to be always increasing. It is also no-steal: the spec additionally allows writing a dirty page when it is evicted from the cache ([[Scope and deltas]], M9).
+
 ## Commit group (one per write request)
 1. Tx has working set `{pageId → *Page}` (always includes the catalog page with updated `recordCount`/`entryBytes`, plus page 0 if `pageCount` changed).
 2. **Seal** every page: compute and store its page CRC (page 0: header CRC).

@@ -12,6 +12,10 @@ Catalog pages (type 1) chained from `catalogRoot` via `overflowNext`. Each slot 
 
 Every collection has exactly one index record with `isPrimary=1, indexId=0`. Names are zero-padded, never truncated: too long ⇒ `400 INVALID_NAME`.
 
+> [!check] Spec check (step 0.2, 8 Dec)
+> Checked against §6.7 and §6.10. Collection record offsets are 0 `recordType`, 1 `collectionId`, 3 `name`, 67 `primaryField`, 322 `recordCount` = 330 B. Index record offsets are 0, 1, 3 `indexId`, 4 `field`, 259 `bucketBase`, 263 `bucketCount`, 267 `entryBytes`, 275 `isPrimary` = 276 B. Both match. Zero padding with no terminator, `INVALID_NAME`, and counters updated in the same commit group also match.
+> **Interpretation:** §6.10 says catalog pages are "chained from `catalogRoot`" but doesn't name the link field, and §6.7 describes `overflowNext` only for bucket, overflow and free-list pages. We use `overflowNext` for the catalog chain because it is the only next-page field.
+
 ## In memory
 `Catalog { byName map[string]*Collection }`, `Collection { ID, Name, PrimaryField, RecordCount, BucketBase, BucketCount, EntryBytes, loc: {collPage, idxPage} }`.
 

@@ -28,6 +28,9 @@ See [[Page layout]] for the drawn version.
 
 Page types used: 1 catalog, 2 primary bucket, 4 overflow. (3 secondary and 5 free list are never written; decoder accepts them as "known but unused".)
 
+> [!check] Spec check (step 0.2, 8 Dec)
+> Both tables were checked field by field against `PSP_database.pdf` §6.7 (offsets, widths, order, sizes 39 B + reserved and 21 B), and they match. The page checksum is the CRC of the whole page with bytes 17–20 counted as zero (see [[Codec and util]]). The vault's only deviation is `freeListRoot` always being 0 (no free list, see [[Scope and deltas]]).
+
 ## In-memory types (shape, not code)
 - `Page` — `{ ID uint32; Buf []byte }` where `len(Buf) == pageSize`. Accessor methods read/write header fields at fixed offsets. **Once published, `Buf` is read-only** (invariant 1).
 - `Header` — decoded page 0 fields. The engine keeps the *current* header in memory; a `Tx` gets a copy and may bump `pageCount`.

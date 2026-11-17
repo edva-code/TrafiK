@@ -15,6 +15,9 @@ requirements: [M2, M3]
 - Entries are packed back-to-back from the end ⇒ no padding (M2). Lookup by slot number is `21 + 5·i` ⇒ O(1).
 - Slot numbers are page-local and may change on compaction; nothing outside the page stores them.
 
+> [!check] Spec check (step 0.2, 8 Dec)
+> Checked against §6.7: the slot (5 B: `offset u16`, `length u16`, `flags u8` with bit 0 = deleted), the free-space formula, the fit test `n + 5 ≤ free`, the 70 % compaction trigger and the record entry (`keyHash u64` at 0, `keyLength u16` at 8, key at 10, then payload) all match. The spec's `keyLength` is u16, while the vault caps keys at 255 B; that cap comes from the §6.5 key rule (1–255 B string), so it is not a conflict.
+
 ## Operations (all on a working-set copy, never on a published page)
 | Op | Steps | Cost |
 |---|---|---|
