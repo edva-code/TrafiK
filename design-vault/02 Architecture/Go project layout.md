@@ -54,7 +54,8 @@ Keep CI under ~3 minutes so reviews aren't blocked (team rule: every change revi
 Target: **zero third-party modules**. Everything above is stdlib. If you keep `gofrs/flock` from the scope PDF that's the only one.
 
 ## Repo clean-up before the first PR
-- Delete `hello.go` (a root `package main` will clash with nothing, but it isn't part of the design and `go vet ./...` lints it).
+- Keep `hello.go` (team decision).
+- Add `.gitattributes` with `* text=auto eol=lf`.
 - `.gitignore`: drop the stray `#asdasdddass` line, keep `.delta`, add `/trafikd`, `*.db`, `*.db.wal`, `*.test`, `*.out`.
 - `README.md`: remove the stray text after the description and replace it with the build/run section, the bind warning, the limits table, and the 501 note for index endpoints (filled in MS6).
 - Add the DBMS spec PDF so section references can be checked (see [[00 Home]] open questions).

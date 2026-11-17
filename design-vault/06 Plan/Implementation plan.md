@@ -1,6 +1,6 @@
 ---
 tags: [plan]
-updated: 2026-12-07
+updated: 2026-12-08
 ---
 # Implementation plan (PR by PR)
 
@@ -9,16 +9,19 @@ The order to build the database in, one reviewable PR at a time. Every step name
 **Owners (scope PDF areas):** **SD** storage & durability · **DI** data & indexing · **IQ** interface & quality.
 **Three parallel tracks:** SD builds pages → WAL; DI builds codec → catalog/index; IQ builds CI → parser → HTTP. They meet at the engine API agreed in step 0.
 
+> [!note] Owner changes (ADR-21)
+> In DI1 the CRC, FNV, fault-point and flock parts go to **SD** (steps 1, 2, 4, 5); DI keeps `util.Error` (step 3). J1 (S1 proof) goes to **DI + IQ**. ADR-22 then moves the fault points to **IQ**, gives page decode validation (part of SD1) to **IQ**, and adds an in-memory fake page source (step 0.7, DI) so DI3/DI4 don't wait for SD4. The tables below keep the original grouping; [[Step-by-step build plan]] has the current owner on every step and [[Way of working]] the day-by-day order.
+
 ---
 
-## 0. Before any code (Mon 7 Dec meeting, ~1.5 h)
-1. **Spec in the repo.** Add `PSP_database.pdf`; check the §6.7 tables against [[Pager and file format]] and [[WAL, checkpoints and recovery]] byte by byte. (The PDF named *Technical Specification* in the repo is the transit-app spec.)
-2. **Answer three spec questions**, record each as an ADR:
-   - **Q1** Is a query *value* canonicalised (does `age=34.0` match `34`)? If yes, canonicalise numbers in values **before** hashing for the primary-index plan (index/scan equivalence rule in [[Query language and planner]]).
-   - **Q2** Is whitespace around `=`, `&`, `|` allowed or part of the value?
-   - **Q3** May `primaryField` contain characters the query grammar can't express? Our default: restrict it to `[A-Za-z0-9_]{1,255}`.
+## 0. Before any code (Tue 8 Dec, one call, ~2 h)
+1. **Spec in the repo.** ✅ `PSP_database.pdf` is committed. Still to do: check the §6.7 tables against [[Pager and file format]] and [[WAL, checkpoints and recovery]] byte by byte. (The PDF named *Technical Specification* in the repo is the transit-app spec.) Note: text copied out of the PDF loses underscores; error codes are `QUERY_SYNTAX`, `INVALID_NAME` etc., and collection names may contain `_`.
+2. **Spec questions** — answered (ADR-17..19):
+   - **Q1** Query values are **not** canonicalised: `age=34.0` does not match `34` (§2 / §6.5: the field's canonical text is compared with the query value as written). → ADR-17
+   - **Q2** No whitespace around operators: the field grammar has no space, so `name = x` is `QUERY_SYNTAX`; inside a value a space is a literal character. → ADR-18
+   - **Q3** `primaryField` restricted to `[A-Za-z0-9_]{1,255}`. → ADR-19
 3. **Freeze the seams** (names and shapes, written into the vault, not code): `util.Error` + error constructors list; `storage.Page`; `PageSource { Get }`; `Tx { Get, Writable, Alloc, PreformatRun }`; `engine.DB { Open, View, Update, Stats, Close }`; engine CRUD methods (`CreateCollection`, `DropCollection`, `Insert`, `Replace`, `DeleteWhere`, `Query`); `wal.Log { Append, Replay, Reset }`.
-4. **Repo clean-up** (local only, see [[Go project layout]]): delete `hello.go`, fix `.gitignore` and `README.md`.
+4. **Repo clean-up** (local only, see [[Go project layout]]): keep `hello.go`, add `.gitattributes`, fix `.gitignore` and `README.md`.
 5. Agree the deadline (open question in [[00 Home]]) and pick cut-line items in advance.
 
 ---
@@ -60,7 +63,7 @@ The order to build the database in, one reviewable PR at a time. Every step name
 
 | # | PR | Owner | Depends | Contents | Done when |
 |---|---|---|---|---|---|
-| J1 | S1 proof | SD + IQ | IQ5 | Reader gauges, `onReadLocked` hook, `-demo-read-delay`, `-serialize-reads`, rendezvous + fairness + stress tests | T-CON-01..05 |
+| J1 | S1 proof | DI + IQ | IQ5 | Reader gauges, `onReadLocked` hook, `-demo-read-delay`, `-serialize-reads`, rendezvous + fairness + stress tests | T-CON-01..05 |
 | J2 | S1 demo | IQ | J1 | `cmd/readdemo` timeline, HTTP timing test, artifact output | T-CON-06, demo prints 16 overlapping |
 | J3 | Hardening | all | J1 | Model-based test, fuzz runs (10 min each), 100k benchmark, README (limits, bind warning, 501s, memory bound = checkpoint threshold + largest request, Create latency for huge `bucketCount`), optional LRU last | T-MOD-01, T-PRF-01, T-PRF-02 |
 
@@ -81,6 +84,6 @@ The order to build the database in, one reviewable PR at a time. Every step name
 
 ## Definition of done (release)
 - Every row of [[Requirements traceability]] has its tests green in CI.
-- Crash matrix FP1–FP11 and all corruption cases green.
+- Crash matrix FP1–FP4 and the torn-tail case green. FP5–FP11, the other corruption cases and T-MOD-01 are green too, unless they were cut by the cut list at the end of [[Step-by-step build plan]].
 - S1 rendezvous proof green, plus the demo rehearsed with the negative control.
 - README states what is simplified (scope deltas) and the measured performance numbers.

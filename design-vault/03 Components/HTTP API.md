@@ -27,10 +27,10 @@ Literal segments beat wildcards, so `/collections` and `/health` don't collide w
 1. **Recover** — `defer recover()` ⇒ `500 INTERNAL`, log stack. Belt and braces for "no input may crash".
 2. **Ready gate** — while recovering ⇒ `503 RECOVERING` (except `/health`).
 3. **Request log** — wraps `ResponseWriter` to capture status; handler stores `plan` and `matched` in a per-request struct from `context`. One `slog` line: `method, path, collection, plan, matched, status, duration_ms` (NFR 5.5).
-4. **Body limits** — `http.MaxBytesReader(w, r.Body, 256<<10)`; `*http.MaxBytesError` ⇒ `413 RECORD TOO LARGE`. Body present + media type (parsed with `mime.ParseMediaType`, so `application/json; charset=utf-8` is accepted) not `application/json` ⇒ `415`.
+4. **Body limits** — `http.MaxBytesReader(w, r.Body, 256<<10)`; `*http.MaxBytesError` ⇒ `413 RECORD_TOO_LARGE`. Body present + media type (parsed with `mime.ParseMediaType`, so `application/json; charset=utf-8` is accepted) not `application/json` ⇒ `415`.
 5. **URL parameters** — read endpoints accept only `query`, `limit`, `offset`, each at most once; anything else ⇒ `400` (see raw-`&` warning in [[Query language and planner]]).
 
-**JSON for mux-level errors too.** `ServeMux`'s own 404 (unknown path, e.g. `/people/x`) and 405 (wrong method) are plain text. Register a catch-all `/` handler returning JSON 404, and wrap the mux so a 405 is rewritten as `{"code":"METHOD NOT ALLOWED",…}`, keeping the `Allow` header. NFR 5.5: every error has status + code + message.
+**JSON for mux-level errors too.** `ServeMux`'s own 404 (unknown path, e.g. `/people/x`) and 405 (wrong method) are plain text. Register a catch-all `/` handler returning JSON 404, and wrap the mux so a 405 is rewritten as `{"code":"METHOD_NOT_ALLOWED",…}`, keeping the `Allow` header. NFR 5.5: every error has status + code + message.
 
 ## Responses
 - Success envelopes exactly as §7.3 (`{"inserted":1,"primaryKey":"42"}`, read envelope `total/limit/offset/plan/records`).

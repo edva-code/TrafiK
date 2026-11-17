@@ -29,8 +29,8 @@ tags: [testing]
 | T-COD-01 | FNV-1a golden: `"42"`→`0x07EE7E07B4B19223` (bucket 35/64), `"Doe"`→`0xE0B75919922BCEE3` |
 | T-COD-02 | CRC-32 IEEE golden; page CRC computed with bytes 17–20 zeroed; header CRC over 0–34 |
 | T-COD-03 | Canonical text table (`34.0`,`3.4e1`→`34`; `-0`→`0`; bools/null; object/array none) |
-| T-COD-04 | JSON intake: duplicate name, depth 33, invalid UTF-8, non-object ⇒ INVALID JSON; compact keeps order + number text |
-| T-COD-05 | Primary key rules: 1–255 B string, whole ≤ 2^53, `42` ≡ `"42"`, MISSING/INVALID KEY |
+| T-COD-04 | JSON intake: duplicate name, depth 33, invalid UTF-8, non-object ⇒ INVALID_JSON; compact keeps order + number text |
+| T-COD-05 | Primary key rules: 1–255 B string, whole ≤ 2^53, `42` ≡ `"42"`, MISSING/INVALID_KEY |
 | T-COD-F1 | `FuzzValidateJSON` no panic, round-trip stable |
 
 ### Storage
@@ -45,7 +45,7 @@ tags: [testing]
 | T-STO-07 | Delete sets flag, increments counter, entry bytes unchanged |
 | T-STO-08 | Compaction at 70 % (and not at 69 %); live records byte-identical after; free space grows |
 | T-STO-09 | Emptied overflow page unlinked; bucket page never unlinked |
-| T-STO-10 | Record of `pageSize − 26` accepted, `+1` ⇒ 413 RECORD TOO LARGE |
+| T-STO-10 | Record of `pageSize − 26` accepted, `+1` ⇒ 413 RECORD_TOO_LARGE |
 | T-STO-11 | Second process opening same db fails immediately with clear message |
 | T-STO-F1 | `FuzzPageDecode` random bytes ⇒ error not panic |
 
@@ -94,7 +94,7 @@ tags: [testing]
 | T-API-01 | Every endpoint happy path, exact envelopes from §7.3 |
 | T-API-02 | Every §7.4 error code reachable and correct status |
 | T-API-03 | 415 wrong content type; 413 body > 256 KiB |
-| T-API-04 | DELETE without query ⇒ 400 MISSING QUERY, nothing deleted |
+| T-API-04 | DELETE without query ⇒ 400 MISSING_QUERY, nothing deleted |
 | T-API-05 | Request log line contains method, collection, plan, matched, duration |
 | T-API-06 | 64 simultaneous connections all answered |
 | T-API-07 | 503 RECOVERING while ready flag false |

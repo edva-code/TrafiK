@@ -26,7 +26,7 @@ sequenceDiagram
     T->>I: Insert(key, entry)
     I->>T: Get chain pages
     alt duplicate key
-        I-->>T: 409 DUPLICATE KEY
+        I-->>T: 409 DUPLICATE_KEY
         T-->>E: error, working set discarded
         E->>E: mu.Unlock()
         E-->>A: 409

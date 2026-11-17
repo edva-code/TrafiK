@@ -1,6 +1,6 @@
 ---
 tags: [plan]
-updated: 2026-12-07
+updated: 2026-12-08
 ---
 # Step-by-step build plan
 
@@ -8,27 +8,42 @@ Every step is one sitting of focused work by one person and ends in something th
 
 Design details are not repeated here: each step links the note that specifies it. Test IDs: [[Test strategy]]. Fault points: [[Crash test matrix]].
 
-**Owners:** **SD** storage & durability · **DI** data & indexing · **IQ** interface & quality · **ALL** whole team.
+**Owners:** **SD** storage & durability · **DI** data & indexing · **IQ** interface & quality · **ALL** whole team. Owners below include both 8 Dec rebalances: SD does 1, 2, 5 because the pager is their first user; DI does the S1 proof (58–61) and the benchmark (66) because SD is busiest in the last days (ADR-21). IQ does 4 (fault points) and 14 (page validation), because IQ has slack while waiting for the engine and SD is on the critical path (ADR-22).
+
+The **Needs** lines are checked against the day-by-day order in [[Way of working]]: a step never needs something scheduled after it. Where a step is built in two parts, it says which part needs what. Steps that would otherwise wait for SD's engine (32, 33, 36, 37, 45) are developed and tested against the in-memory fake of step 0.7 and switched to the real `Tx` once step 21 is merged.
 
 ---
 
 ## Phase 0 — Before any code
 
 ### 0.1 · ALL · Development environment
-- **Make:** WSL2 (Ubuntu) with Go 1.27.4 on every Windows machine. The project is Linux-only: `syscall.Flock` does not compile on Windows, so `go build`/`go test` must run inside WSL. In VS Code add `"go.toolsEnvVars": {"GOOS": "linux"}` to `.vscode/settings.json` so the editor doesn't flag Linux-only code. Database files for manual runs and the demo go on a Linux path (`~/trafik-data/`), never under `/mnt/c`: `flock` and `fsync` are not reliable on the Windows mount. Tests are unaffected, because `t.TempDir()` is under `/tmp`.
-- **Done when:** each member runs `go version` → `go1.27.4 linux/amd64` inside WSL in the repo folder.
+The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into Linux and nobody works in a separate Linux shell: Linux commands run **from the normal PowerShell/VS Code terminal in the repo folder**, prefixed with `wsl`. WSL starts in the same folder automatically (as `/mnt/c/Users/<you>/Code/TrafiK`). Windows is only the editor; every build and test runs on Linux, because the project is Linux-only (`syscall.Flock` does not compile on Windows).
+- **Make (once per machine):**
+  1. WSL2 with Ubuntu: `wsl -l -v` must show `Ubuntu … 2`; if it's missing, run `wsl --install -d Ubuntu`.
+  2. In Ubuntu, install Go 1.27.4 from the official linux-amd64 tarball into `/usr/local/go`, and add `export PATH=$PATH:/usr/local/go/bin:$HOME/go/bin` to `~/.profile`.
+  3. In Ubuntu, run `sudo apt install build-essential`: `go test -race` needs cgo and gcc on Linux.
+  4. Line endings: `.gitattributes` with `* text=auto eol=lf` (added in 0.4). Otherwise Windows checkouts get CRLF and `gofmt -l` reports every file.
+  5. VS Code: `.vscode/settings.json` with `"go.toolsEnvVars": {"GOOS": "linux"}`, so the editor checks the code as Linux code and doesn't flag `syscall.Flock`.
+- **How to run things** (from the repo folder in PowerShell; `bash -lc` loads `~/.profile`, so `go` is found):
+  - `wsl bash -lc "go test -race ./..."`
+  - `wsl bash -lc "go vet ./... && gofmt -l ."`
+  - `wsl bash -lc "go run ./cmd/trafikd -db ~/trafik-data/people.db"`, then `curl` from Windows against `127.0.0.1:7070` (WSL2 forwards localhost).
+  - Optional: save these as VS Code tasks (`.vscode/tasks.json`) to run them from the command palette.
+- **Where database files live:** manual runs and the demo keep the db under `~/trafik-data/` (Linux filesystem), **never under `/mnt/c`**, because `flock` and `fsync` are not reliable on the Windows mount. Tests are already safe: `t.TempDir()` is under `/tmp` inside Linux. The Windows `go` install is not used for this project.
+- **JSON v2 check (do this first, it decides step 6):** `wsl bash -lc "go doc encoding/json/jsontext.Decoder"`. If it prints the type, v2 is usable as is. If it says the package is not found, v2 is still behind an experiment flag in this Go version: set `GOEXPERIMENT=jsonv2` in `~/.profile` **and** in the CI job's `env:`, and note it in the README.
+- **Done when:** in the repo folder, `wsl bash -lc "go version && pwd"` prints `go1.27.4 linux/amd64` and `/mnt/c/.../TrafiK`, `wsl bash -lc "go test -race ./..."` runs (no tests yet is fine), and the JSON v2 check above is answered.
 
 ### 0.2 · ALL · Spec check
-- **Make:** add `PSP_database.pdf` to the repo. Compare its §6.7, §6.9, §6.10 and §7.4 tables field by field with [[Pager and file format]], [[WAL, checkpoints and recovery]], [[Catalog and collections]] and [[Requirements traceability]] (§7 checklist). Answer Q1–Q3 from [[Implementation plan]] §0 and write each answer as a new ADR in [[Decision log]]. Fix any vault note that disagrees with the spec.
-- **Done when:** the three ADRs exist, and every offset table in the vault has been ticked against the spec.
+- **Make:** `PSP_database.pdf` is already in the repo and Q1–Q3 are answered (ADR-17..19). Compare its §6.7, §6.9, §6.10 and §7.4 tables field by field with [[Pager and file format]], [[WAL, checkpoints and recovery]], [[Catalog and collections]] and [[Requirements traceability]] (§7 checklist). Read the PDF, not copied text: copying drops underscores (`QUERY_SYNTAX`, names with `_`).
+- **Done when:** every offset table in the vault has been ticked against the spec.
 
 ### 0.3 · ALL · Freeze the seams
 - **Make:** a vault note `Interfaces` listing, as names and shapes only: `util.Error` and every §7.4 constructor; `storage.Page`, `storage.Header`; `PageSource { Get }`; `Tx { Get, Writable, Alloc, PreformatRun }`; `engine.Options { PageSize, CheckpointBytes, NoSync, test hooks }`; `engine.DB { Open, Recover, View, Update, Stats, Close, Ready }`; engine CRUD (`CreateCollection`, `DropCollection`, `ListCollections`, `Insert`, `Replace`, `Get`, `Query`, `DeleteWhere`); `wal.Log { Create/Open, Append, Sync, Reset, Size, Replay }`.
 - **Done when:** all three members agree; later changes go through review.
 
 ### 0.4 · IQ · Repo clean-up and skeleton
-- **Make:** delete `hello.go`; fix `.gitignore` (remove the stray line; add `/trafikd`, `*.db`, `*.db.wal`, `*.test`, `*.out`, `design-vault/.obsidian/workspace*.json`); trim `README.md` to title, description and a "Build & run" placeholder. Create the directories from [[Go project layout]] with a `doc.go` package comment in each `internal/*` package and an empty `main` in `cmd/trafikd` and `cmd/readdemo`.
-- **Done when:** `go build ./...` and `go vet ./...` pass in WSL.
+- **Make:** keep `hello.go` as it is; add `.gitattributes` (`* text=auto eol=lf`); fix `.gitignore` (remove the stray line; add `/trafikd`, `*.db`, `*.db.wal`, `*.test`, `*.out`, `design-vault/.obsidian/workspace*.json`); trim `README.md` to title, description and a "Build & run" placeholder. Create the directories from [[Go project layout]] with a `doc.go` package comment in each `internal/*` package and an empty `main` in `cmd/trafikd` and `cmd/readdemo`.
+- **Done when:** `wsl bash -lc "go build ./... && go vet ./..."` passes from the repo folder.
 
 ### 0.5 · IQ · CI workflow
 - **Make:** `.github/workflows/ci.yml` (ubuntu-latest, `setup-go` from `go.mod`): `go vet ./...` → `gofmt -l .` must be empty → `go test -race -count=1 ./...` → `go test -run TestCrash -count=1 ./internal/engine` → `go build ./cmd/...`. Until code exists, the crash step is allowed to find no tests.
@@ -38,38 +53,43 @@ Design details are not repeated here: each step links the note that specifies it
 - **Make:** a test that runs `go list -deps` for every `internal/*` package and fails if a package imports one above it. Allowed edges come from the package table in [[Architecture overview]].
 - **Done when:** the test passes on the skeleton and fails if you temporarily make `util` import `storage`.
 
+### 0.7 · DI · In-memory page source for tests
+- **Needs:** 13, 0.3
+- **Make:** a small test-helper package `internal/storage/storagetest` with a `Mem` type: a `map[uint32]*storage.Page` plus a header copy, implementing the `PageSource` and `Tx` shapes frozen in 0.3 (`Get`, `Writable` that copies on first use, `Alloc`, `PreformatRun`). No file, no lock, no WAL. It exists so catalog, index and executor work can start before the real engine (steps 19–21) is merged.
+- **Done when:** a page changed through `Writable` is not changed in what an earlier `Get` returned; `Alloc` grows `pageCount`. Once step 21 is merged, the catalog and index tests also run against the real engine (one extra subtest each), so the fake can never hide a mismatch.
+
 ---
 
 ## Phase 1 — Foundations (`util`, `codec`)
 
-### 1 · DI · CRC helpers
+### 1 · SD · CRC helpers
 - **Needs:** 0.4 · **Spec:** [[Codec and util]]
 - **Make:** `util` functions, one per rule: page checksum (whole page with bytes 17–20 treated as zero, *without* modifying the buffer), header checksum (bytes 0–34), WAL entry checksum (bytes 0–16 + payload). All use `crc32.ChecksumIEEE`/`crc32.Update`.
 - **Done when:** T-COD-02 golden values pass; computing a page checksum leaves the input bytes unchanged.
 
-### 2 · DI · FNV-1a and bucket choice
+### 2 · SD · FNV-1a and bucket choice
 - **Needs:** 1
 - **Make:** `FNV1a64(b []byte) uint64` and `Bucket(hash, bucketCount) uint32`.
 - **Done when:** T-COD-01: `"42"` → `0x07EE7E07B4B19223` → bucket 35/64; `"Doe"` → `0xE0B75919922BCEE3`.
 
 ### 3 · DI · Error type
 - **Needs:** 0.3
-- **Make:** `util.Error{Status, Code, Msg}` with `Error()`; one constructor per §7.4 row (QUERY SYNTAX with position, INVALID JSON, MISSING KEY, INVALID KEY, INVALID NAME, MISSING QUERY, NO COLLECTION, NO RECORD, DUPLICATE KEY, ALREADY EXISTS, RECORD TOO LARGE, INTERNAL, RECOVERING, LIMIT REACHED, 415, METHOD NOT ALLOWED); `ErrCorrupt(msg)` mapping to 500 INTERNAL.
+- **Make:** `util.Error{Status, Code, Msg}` with `Error()`; one constructor per §7.4 row (QUERY_SYNTAX with position, INVALID_JSON, MISSING_KEY, INVALID_KEY, INVALID_NAME, MISSING_QUERY, NO_COLLECTION, NO_RECORD, DUPLICATE_KEY, ALREADY_EXISTS, RECORD_TOO_LARGE, INTERNAL, RECOVERING, LIMIT_REACHED, 415, METHOD_NOT_ALLOWED); `ErrCorrupt(msg)` mapping to 500 INTERNAL.
 - **Done when:** a table test checks status + code of every constructor, and `errors.AsType[*util.Error]` finds each one through `fmt.Errorf("...: %w", err)`.
 
-### 4 · DI · Fault points
+### 4 · IQ · Fault points
 - **Needs:** 0.4
 - **Make:** `util/faultpoint`: at package init read `TRAFIK_CRASH_AT`; if set, store the name and flip an `atomic.Bool`. `Hit(name)` returns at once when disabled; when the name matches it calls `os.Exit(137)`.
 - **Done when:** a test re-runs its own binary as a child with `TRAFIK_CRASH_AT=x`: the child calling `Hit("x")` exits 137 and a deferred file write never happens; `Hit("y")` does nothing.
 
-### 5 · DI · File lock
+### 5 · SD · File lock
 - **Needs:** 3
 - **Make:** `util.LockFile(f *os.File, path string) error` using `syscall.Flock(fd, LOCK_EX|LOCK_NB)`. `EWOULDBLOCK` ⇒ error "database <path> is already open in another process".
 - **Done when:** in-process: two separate `os.Open`s of one file → the second lock fails with that message (flock locks belong to the open file description, so this works within one process); a child-process variant fails the same way; closing the first file frees the lock.
 
 ### 6 · DI · JSON intake, part 1: validation
 - **Needs:** 3 · **Spec:** [[Codec and util]] § JSON intake
-- **Make:** `codec.Validate(body []byte)` with `jsontext.Decoder`, token by token: first token must be `{`; track depth with `StackDepth()`, > 32 ⇒ INVALID JSON; duplicate names and invalid UTF-8 are rejected by the decoder's defaults ⇒ INVALID JSON; trailing data after the object ⇒ INVALID JSON; empty body ⇒ INVALID JSON.
+- **Make:** `codec.Validate(body []byte)` with `jsontext.Decoder`, token by token: first token must be `{`; track depth with `StackDepth()`, > 32 ⇒ INVALID_JSON; duplicate names and invalid UTF-8 are rejected by the decoder's defaults ⇒ INVALID_JSON; trailing data after the object ⇒ INVALID_JSON; empty body ⇒ INVALID_JSON.
 - **Done when:** T-COD-04 rejection cases pass (duplicate name, depth 33 rejected but 32 accepted, invalid UTF-8, array/number/string top level, trailing garbage).
 
 ### 7 · DI · Canonical text
@@ -84,7 +104,7 @@ Design details are not repeated here: each step links the note that specifies it
 
 ### 9 · DI · Primary key rules
 - **Needs:** 8
-- **Make:** `codec.PrimaryKey(rec, field) (string, error)`: missing ⇒ MISSING KEY; string 1–255 bytes ⇒ itself; number that is whole with |n| ≤ 2^53 ⇒ canonical text; anything else (bool, null, object, array, fraction, out of range, empty or > 255 B string) ⇒ INVALID KEY.
+- **Make:** `codec.PrimaryKey(rec, field) (string, error)`: missing ⇒ MISSING_KEY; string 1–255 bytes ⇒ itself; number that is whole with |n| ≤ 2^53 ⇒ canonical text; anything else (bool, null, object, array, fraction, out of range, empty or > 255 B string) ⇒ INVALID_KEY.
 - **Done when:** T-COD-05, including that `42`, `42.0`, `4.2e1` and `"42"` all give key `42`, and `2^53+2` is rejected.
 
 ### 10 · DI · Record entry encoding
@@ -111,10 +131,10 @@ Design details are not repeated here: each step links the note that specifies it
 - **Make:** page-header offset constants; `Page{ID, Buf}` with getters/setters for each header field; `NewPage(id, type, pageSize)` (`dataStart = pageSize`); `Seal()` (stores the checksum); `VerifyChecksum()`.
 - **Done when:** golden page bytes vs `testdata/page.hex` (rest of T-STO-03); flipping any single byte of a sealed page fails verification.
 
-### 14 · SD · Page decode validation
-- **Needs:** 13 · **Spec:** [[Slotted pages and compaction]] § Decode validation
-- **Make:** `Validate(page, expectedID, pageCount)` checking pageId, type, slot directory bounds, dataStart, tombstoneCount, overflowNext range, every slot's offset/length. Returns `ErrCorrupt` with what failed.
-- **Done when:** a table test breaks each rule once; `FuzzPageDecode` (T-STO-F1) on random buffers never panics.
+### 14 · IQ · Page decode validation
+- **Needs:** 18 (done Wed 16; until then `Get` runs on checksums alone) · **Spec:** [[Slotted pages and compaction]] § Decode validation
+- **Make:** `Validate(page, expectedID, pageCount)` checking pageId, type, slot directory bounds, dataStart, tombstoneCount, overflowNext range, every slot's offset/length. Returns `ErrCorrupt` with what failed. Call it from the pager's `Get`, right after the checksum check.
+- **Done when:** a table test breaks each rule once; a page with the wrong pageId on disk ⇒ `ErrCorrupt` through `Get` (rest of T-STO-04); `FuzzPageDecode` (T-STO-F1) on random buffers never panics.
 
 ### 15 · SD · Slotted page, part 1: insert and read
 - **Needs:** 13
@@ -132,9 +152,9 @@ Design details are not repeated here: each step links the note that specifies it
 - **Done when:** a new file has the right header and page 1; reopening an 8 KiB db without the flag works (part of T-STO-01); a second opener fails at once (T-STO-11).
 
 ### 18 · SD · Pager, part 2: Get, dirty table, Publish
-- **Needs:** 14, 17
-- **Make:** in-memory current header; dirty table `map[uint32]*Page`; `Get(id)`: `id ≥ pageCount` ⇒ error, dirty table, otherwise fresh buffer + `ReadAt` (short read ⇒ corrupt) + checksum + `Validate`; `Publish(pages, newHeader)`; read/miss counters as `atomic.Uint64`. No `Seek`/`Read`/`Write` anywhere.
-- **Done when:** a corrupt page on disk ⇒ `ErrCorrupt`; wrong pageId ⇒ `ErrCorrupt` (rest of T-STO-04); `Get` after `Publish` returns the new page without touching the file.
+- **Needs:** 13, 17
+- **Make:** in-memory current header; dirty table `map[uint32]*Page`; `Get(id)`: `id ≥ pageCount` ⇒ error, dirty table, otherwise fresh buffer + `ReadAt` (short read ⇒ corrupt) + checksum (step 14 adds `Validate` here later); `Publish(pages, newHeader)`; read/miss counters as `atomic.Uint64`. No `Seek`/`Read`/`Write` anywhere.
+- **Done when:** a page with a broken checksum on disk ⇒ `ErrCorrupt`; `Get` after `Publish` returns the new page without touching the file.
 
 ---
 
@@ -147,7 +167,7 @@ Design details are not repeated here: each step links the note that specifies it
 
 ### 20 · SD · Tx working set
 - **Needs:** 19
-- **Make:** Tx holds a header copy and a `map[uint32]*Page` working set. `Get` (working set → pager); `Writable(id)` (copy into the working set on first use); `Alloc(type)` (`id = hdr.pageCount`, `pageCount++`, new empty page, page 0 joins the working set); `pageCount` overflow ⇒ LIMIT REACHED.
+- **Make:** Tx holds a header copy and a `map[uint32]*Page` working set. `Get` (working set → pager); `Writable(id)` (copy into the working set on first use); `Alloc(type)` (`id = hdr.pageCount`, `pageCount++`, new empty page, page 0 joins the working set); `pageCount` overflow ⇒ LIMIT_REACHED.
 - **Done when:** changing a `Writable` page never changes the bytes `View` sees before commit; an `Update` that returns an error leaves header and dirty table unchanged.
 
 ### 21 · SD · Pre-format and in-memory commit
@@ -214,17 +234,17 @@ Design details are not repeated here: each step links the note that specifies it
 
 ### 31 · DI · Name and parameter validation
 - **Needs:** 3
-- **Make:** collection name (1–64 chars of `[A-Za-z0-9-]`, not `collections`/`health`/`stats`), primaryField (per ADR for Q3, default `id`), bucketCount (1..16,777,216, default 64) ⇒ INVALID NAME / 400 for bad numbers.
+- **Make:** collection name (1–64 chars of `[A-Za-z0-9_-]`, not `collections`/`health`/`stats`), primaryField (`[A-Za-z0-9_]{1,255}`, ADR-19, default `id`), bucketCount (1..16,777,216, default 64) ⇒ INVALID_NAME / 400 for bad numbers.
 - **Done when:** T-CAT-03.
 
 ### 32 · DI · Catalog load
-- **Needs:** 30, 18
+- **Needs:** 30; 18 for the real pager (tests can start on the 0.7 fake)
 - **Make:** walk the catalog chain from `catalogRoot` (with a cycle guard), pair each collection record with its `isPrimary` index record by `collectionId`, build `byName` holding the catalog **page id** of each record. A collection without an index record, or a duplicate id or name ⇒ `ErrCorrupt`.
 - **Done when:** loading a hand-built two-page catalog gives the expected map; a broken pairing is refused.
 
 ### 33 · DI · Create collection
-- **Needs:** 21, 31, 32
-- **Make:** inside a Tx: validate → exists ⇒ ALREADY EXISTS → 4,096 live ⇒ LIMIT REACHED → lowest free `collectionId` → `PreformatRun(bucketCount, bucket)` → insert both records into the last catalog page that has room, or `Alloc` a new catalog page linked from the chain's last page → delta "created". Connect the catalog load to `Recover`.
+- **Needs:** 31, 32; tests on the 0.7 fake first, then on the real `Tx` once 21 is merged
+- **Make:** inside a Tx: validate → exists ⇒ ALREADY_EXISTS → 4,096 live ⇒ LIMIT_REACHED → lowest free `collectionId` → `PreformatRun(bucketCount, bucket)` → insert both records into the last catalog page that has room, or `Alloc` a new catalog page linked from the chain's last page → delta "created". Connect the catalog load to `Recover`.
 - **Done when:** create → list shows it with the right `bucketBase`; a failed create (e.g. duplicate) changes nothing; creating 13 collections at 4 KiB uses a second catalog page.
 
 ### 34 · DI · Drop collection and counters
@@ -234,7 +254,7 @@ Design details are not repeated here: each step links the note that specifies it
 
 ### 35 · DI · Catalog tests
 - **Needs:** 34, 29
-- **Make:** T-CAT-01 (create/list/drop survive close+reopen and an unclean stop), T-CAT-04 (4,096 at 512 B pages with bucketCount 1, the 4,097th ⇒ 507), T-CAT-07 (large bucketCount memory bound; ids reused lowest-first).
+- **Make:** T-CAT-01 (create/list/drop survive close+reopen and an unclean stop), insert → close → reopen → `Get` returns identical bytes (moved here from step 40, because it needs the WAL), T-CAT-04 (4,096 at 512 B pages with bucketCount 1, the 4,097th ⇒ 507), T-CAT-07 (large bucketCount memory bound; ids reused lowest-first).
 - **Done when:** all three pass.
 
 ---
@@ -242,28 +262,28 @@ Design details are not repeated here: each step links the note that specifies it
 ## Phase 7 — Primary index (`index`)
 
 ### 36 · DI · Find and scans
-- **Needs:** 10, 16, 20 · **Spec:** [[Primary hash index]]
+- **Needs:** 10, 16, 0.7 (the real `Tx` of step 20 replaces the fake once merged) · **Spec:** [[Primary hash index]]
 - **Make:** `Find(src, coll, key)` walking the chain (hash compare first, then key bytes) with a hop limit; `ScanBucket`, `ScanAll` in bucket → chain → slot order. Shared test helper: page-read tracer wrapping a `PageSource`.
 - **Done when:** T-IDX-01 (the worked example lands in `bucketBase + 35`).
 
 ### 37 · DI · Insert
 - **Needs:** 36
-- **Make:** walk the whole chain: duplicate ⇒ DUPLICATE KEY; remember the first page where the entry fits, or would fit after compaction; none ⇒ `Alloc` an overflow page and link it from the last page; compact first if needed; insert. Entry > `MaxEntry` ⇒ RECORD TOO LARGE. Return the entry size for `entryBytes`.
+- **Make:** walk the whole chain: duplicate ⇒ DUPLICATE_KEY; remember the first page where the entry fits, or would fit after compaction; none ⇒ `Alloc` an overflow page and link it from the last page; compact first if needed; insert. Entry > `MaxEntry` ⇒ RECORD_TOO_LARGE. Return the entry size for `entryBytes`.
 - **Done when:** T-IDX-02; T-IDX-04 (bucketCount 1, chain grows, all keys findable); T-STO-10 (`pageSize − 26` accepted, one more byte ⇒ 413).
 
 ### 38 · DI · Delete and replace
 - **Needs:** 37
-- **Make:** `Delete` (keep the predecessor while walking; tombstone; compact by rule; an overflow page left empty is unlinked through its predecessor); `Replace` (Find, absent ⇒ NO RECORD; Delete; Insert; return the size difference).
+- **Make:** `Delete` (keep the predecessor while walking; tombstone; compact by rule; an overflow page left empty is unlinked through its predecessor); `Replace` (Find, absent ⇒ NO_RECORD; Delete; Insert; return the size difference).
 - **Done when:** T-IDX-05; T-STO-09 (emptied overflow unlinked, bucket page never unlinked).
 
 ### 39 · DI · Engine CRUD, part 1
-- **Needs:** 35, 38
-- **Make:** engine methods `CreateCollection`, `DropCollection`, `ListCollections` (in `View`), `Insert` (takes the codec `Record`, gets the key, calls the index, updates counters in the same Tx).
-- **Done when:** insert → close → reopen → find returns identical bytes; `recordCount` and `entryBytes` match reality.
+- **Needs:** 33, 37
+- **Make:** engine methods `CreateCollection`, `ListCollections` (in `View`), `Insert` (takes the codec `Record`, gets the key, calls the index, updates counters in the same Tx).
+- **Done when:** insert, then `Find` in a later `View` returns identical bytes; `recordCount` and `entryBytes` match reality. (No reopen yet: that needs the WAL.)
 
 ### 40 · DI · Engine CRUD, part 2
-- **Needs:** 39
-- **Make:** `Replace`, `Get(key)`; tests T-IDX-03 (same number of page reads for a lookup at 1k and 100k records, using the tracer) and T-CAT-02 (a query on A reads only A's pages).
+- **Needs:** 34, 38, 39 (not 35: the reopen check moved to step 35, so `PUT`/`DELETE` over HTTP don't wait for the WAL)
+- **Make:** `DropCollection`, `Replace`, `Get(key)`; tests T-IDX-03 (same number of page reads for a lookup at 1k and 100k records, using the tracer) and T-CAT-02 (a query on A reads only A's pages).
 - **Done when:** both tests pass.
 
 ---
@@ -277,7 +297,7 @@ Design details are not repeated here: each step links the note that specifies it
 
 ### 42 · IQ · Parser
 - **Needs:** 41
-- **Make:** recursive descent per the grammar, tracking the byte position; errors via the QUERY SYNTAX constructor with position; max length 8 KiB, max depth 64; `\` or `.` in a field ⇒ "not supported"; whitespace handled per the Q2 ADR.
+- **Make:** recursive descent per the grammar, tracking the byte position; errors via the QUERY_SYNTAX constructor with position; max length 8 KiB, max depth 64; `\` or `.` in a field ⇒ "not supported"; whitespace is not skipped: a space after a field is QUERY_SYNTAX, inside a value it is literal (ADR-18).
 - **Done when:** T-QRY-01 (precedence, parentheses, empty value), T-QRY-02 (positions).
 
 ### 43 · IQ · Parser fuzzing
@@ -287,11 +307,11 @@ Design details are not repeated here: each step links the note that specifies it
 
 ### 44 · IQ · Planner
 - **Needs:** 42, 2
-- **Make:** `Plan(ast, coll)` ⇒ full scan, or primary-index with a sorted, de-duplicated list of buckets (Eq; And containing a primary Eq; Or whose every branch has one). Apply the Q1 ADR: canonicalise the value before hashing if values are canonicalised.
+- **Make:** `Plan(ast, coll)` ⇒ full scan, or primary-index with a sorted, de-duplicated list of buckets (Eq; And containing a primary Eq; Or whose every branch has one). Hash the query value exactly as written; it is not canonicalised (ADR-17).
 - **Done when:** T-QRY-03 table, one row per AST shape.
 
 ### 45 · IQ · Executor
-- **Needs:** 44, 40
+- **Needs:** 44, 36 (develop and test on the 0.7 fake); 39 to add the engine method `Query`
 - **Make:** under a `View`: visit the plan's buckets (or all buckets), decode live entries, `codec.Intake`-style extraction of only the needed top-level fields, evaluate the whole predicate, count `total`, keep `offset ≤ i < offset+limit` as subslices; check `ctx.Err()` every 64 pages. Engine method `Query`.
 - **Done when:** T-QRY-04, T-QRY-05.
 
@@ -315,13 +335,13 @@ Design details are not repeated here: each step links the note that specifies it
 - **Done when:** T-API-03, T-API-05, T-API-07, T-API-10 against stub handlers.
 
 ### 49 · IQ · Collection handlers
-- **Needs:** 48, 39
+- **Needs:** 47, 48, 39 for `POST`/`GET /collections` (Mon 14); 40 for `DELETE /collections/{name}` (Tue 15). The handlers plug into the middleware built in step 48.
 - **Make:** `POST /collections`, `GET /collections`, `DELETE /collections/{name}`, `GET …/indexes` (primary only), `POST …/indexes` ⇒ 501, `DELETE …/indexes/{field}` ⇒ 400 if primary, else 501. Exact §7.3 envelopes.
 - **Done when:** happy paths and every error code of these routes.
 
 ### 50 · IQ · Record handlers
-- **Needs:** 49, 46
-- **Make:** `POST /{collection}` (intake before the lock ⇒ insert ⇒ 201 with `inserted`, `primaryKey`), `GET /{collection}` (parse + limit/offset before the lock ⇒ `Query` ⇒ read envelope with `plan`), `PUT` (replace), `DELETE` (missing query ⇒ MISSING QUERY ⇒ `DeleteWhere`). Records written as stored bytes.
+- **Needs:** 49, 45 for `POST`/`GET` (Mon 14); 40 and 46 for `PUT`/`DELETE` (Tue 15).
+- **Make:** `POST /{collection}` (intake before the lock ⇒ insert ⇒ 201 with `inserted`, `primaryKey`), `GET /{collection}` (parse + limit/offset before the lock ⇒ `Query` ⇒ read envelope with `plan`), `PUT` (replace), `DELETE` (missing query ⇒ MISSING_QUERY ⇒ `DeleteWhere`). Records written as stored bytes.
 - **Done when:** T-API-04 and the record part of T-API-01.
 
 ### 51 · IQ · Health and stats
@@ -335,7 +355,7 @@ Design details are not repeated here: each step links the note that specifies it
 - **Done when:** both pass under `-race`.
 
 ### 53 · IQ · `trafikd` main
-- **Needs:** 52, 29
+- **Needs:** minimal version (Mon 14): 50 (`-db`, `-addr`, open, serve only). Full version (Thu 17): 52, 29.
 - **Make:** flags (`-db` required, `-addr` 127.0.0.1:7070, `-page-size`, `-checkpoint-bytes`, `-cache-bytes`, `-demo-read-delay`, `-serialize-reads`); JSON `slog`; order: `engine.Open` (exit 1 with the message on failure) → `net.Listen` → serve → `db.Recover()` in a goroutine; startup warning about the bind address; `signal.NotifyContext` → `Shutdown(10s)` → cancel `BaseContext` → `db.Close()`.
 - **Done when:** T-API-08, T-API-09; manual smoke test in WSL with `curl`: create, insert, query, kill -9, restart, data still there.
 
@@ -359,7 +379,7 @@ Design details are not repeated here: each step links the note that specifies it
 - **Done when:** all rows pass, plus T-CAT-05 checks after each.
 
 ### 57 · SD · Corruption cases
-- **Needs:** 56
+- **Needs:** 54 for the torn-tail case (never cut); 56 for the rest
 - **Make:** torn tail at every offset (end to end, through the engine), flipped checksum in group 2 of 3, torn data page after FP5, wrong WAL page size, bad magic/version/header CRC, WAL shorter than its header, stale entries after the tail, fsync failure ⇒ poisoned.
 - **Done when:** every case gives the expected result; T-WAL-06 complete.
 
@@ -367,22 +387,22 @@ Design details are not repeated here: each step links the note that specifies it
 
 ## Phase 11 — Concurrent readers (S1)
 
-### 58 · SD · Reader instrumentation
+### 58 · DI · Reader instrumentation
 - **Needs:** 19 · **Spec:** [[Concurrency and locking]]
 - **Make:** in `View`: `readersActive.Add(1)`, CAS loop for `readersMax`, `defer readersActive.Add(-1)`; `onReadLocked` test hook; `SerializeReads` option (View takes Lock); `DemoReadDelay` option (sleep inside the read section). `readers_active` field in the request log.
 - **Done when:** `/stats` shows both gauges; options are off by default.
 
-### 59 · SD · Rendezvous proof
+### 59 · DI · Rendezvous proof
 - **Needs:** 58, 45
 - **Make:** T-CON-01 exactly as in [[Concurrent readers demo]] §1, 16 readers doing real full-scan queries, 5 s timeout; negative control with `SerializeReads` expected to time out (as a subtest that asserts the timeout).
 - **Done when:** the positive test passes and the negative control times out as expected.
 
-### 60 · SD · Visibility and fairness
+### 60 · DI · Visibility and fairness
 - **Needs:** 59
 - **Make:** T-CON-02 (batches of 100 via one `Update`; HTTP variant with delete by `batch=k`); T-CON-03 (16 readers looping, 50 writes finish within a bound).
 - **Done when:** both pass under `-race`.
 
-### 61 · SD · Stress test
+### 61 · DI · Stress test
 - **Needs:** 60
 - **Make:** T-CON-04: 16 readers + 1–4 writers doing random operations for 30 s (shorter with `-short`, which CI uses), then compare against a model kept by the writers.
 - **Done when:** passes under `-race` with no data race reported.
@@ -411,7 +431,7 @@ Design details are not repeated here: each step links the note that specifies it
 - **Make:** run each fuzz target for 10 minutes in WSL; fix every finding and add the failing input to the corpus.
 - **Done when:** all targets run 10 minutes clean.
 
-### 66 · SD · Benchmarks
+### 66 · DI · Benchmarks
 - **Needs:** 53
 - **Make:** T-PRF-01 (100k × ~1 KB records: durable inserts/s, PK lookup p50/p99, full-scan MB/s, writes/s) and T-PRF-02 (clean open < 50 ms), run on a Linux path without `-race`. Write the numbers and machine details into the README.
 - **Done when:** the README table is filled in.
@@ -439,4 +459,6 @@ Design details are not repeated here: each step links the note that specifies it
 ---
 
 ## If time runs short
-Cut from the bottom of the [[Milestone plan]] cut line: steps 68–69 first, then the long fuzz runs in 65 (keep the seeds), then 64. Never cut 25–29, 54–57, 59 or 63.
+Cut in this order: steps 68–69 (LRU) → the long fuzz runs in 65 (keep the seeds) → 64 (model test) → 61 (stress) → 56 (FP5–FP11) → all of 57 except the torn-tail case.
+**Never cut:** 25–29 (WAL + recovery), 54–55 + the torn-tail case of 57 (that is exactly what the scope PDF promised for M9: kill before/after commit + torn log tail), 59 (S1 rendezvous proof), 63 (S1 demo).
+Day-by-day sequencing of these steps (walking skeleton first), and the dates by which to start cutting: [[Way of working]]. What to ask the AI and how commits look for each step: [[Prompt guide]].

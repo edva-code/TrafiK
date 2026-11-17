@@ -10,7 +10,7 @@ Catalog pages (type 1) chained from `catalogRoot` via `overflowNext`. Each slot 
 - **Collection** (330 B): `recordType=1 | collectionId u16 | name char[64] | primaryField char[255] | recordCount u64`
 - **Index** (276 B): `recordType=2 | collectionId u16 | indexId u8 | field char[255] | bucketBase u32 | bucketCount u32 | entryBytes u64 | isPrimary u8`
 
-Every collection has exactly one index record with `isPrimary=1, indexId=0`. Names are zero-padded, never truncated: too long ⇒ `400 INVALID NAME`.
+Every collection has exactly one index record with `isPrimary=1, indexId=0`. Names are zero-padded, never truncated: too long ⇒ `400 INVALID_NAME`.
 
 ## In memory
 `Catalog { byName map[string]*Collection }`, `Collection { ID, Name, PrimaryField, RecordCount, BucketBase, BucketCount, EntryBytes, loc: {collPage, idxPage} }`.
@@ -27,10 +27,10 @@ A Tx never edits the live `Collection` structs directly. It records a **delta** 
 ## Operations
 | Op | Steps | Errors |
 |---|---|---|
-| Create | validate name (1–64 chars `[A-Za-z0-9-]`, not `collections`/`health`/`stats`), primaryField (1–255 B, default `id`; **must match the query field grammar `[A-Za-z0-9_]+`**, otherwise the key could never be queried and `primary-index` never used — confirm against spec, Q3), bucketCount (1..16,777,216, default 64); check not exists; check < 4,096 collections; `PreformatRun(bucketCount)` bucket pages (type 2, empty, written straight to the file, see [[Pager and file format]] § Allocation); add 2 catalog records (new catalog page via `Alloc` if full) | 400 INVALID NAME, 409 ALREADY EXISTS, 507 LIMIT REACHED |
+| Create | validate name (1–64 chars `[A-Za-z0-9_-]`, not `collections`/`health`/`stats`), primaryField (1–255 B, default `id`; **must match the query field grammar `[A-Za-z0-9_]+`**, otherwise the key could never be queried and `primary-index` never used — confirm against spec, Q3), bucketCount (1..16,777,216, default 64); check not exists; check < 4,096 collections; `PreformatRun(bucketCount)` bucket pages (type 2, empty, written straight to the file, see [[Pager and file format]] § Allocation); add 2 catalog records (new catalog page via `Alloc` if full) | 400 INVALID_NAME, 409 ALREADY_EXISTS, 507 LIMIT_REACHED |
 | List | iterate map | — |
-| Drop | tombstone both catalog slots (compact catalog page per M3 rule); remove from map on commit. Bucket/overflow pages orphaned (scope M7) | 404 NO COLLECTION |
-| Lookup | map read | 404 NO COLLECTION |
+| Drop | tombstone both catalog slots (compact catalog page per M3 rule); remove from map on commit. Bucket/overflow pages orphaned (scope M7) | 404 NO_COLLECTION |
+| Lookup | map read | 404 NO_COLLECTION |
 
 Note `bucketCount=16,777,216` at 4 KiB = 64 GiB of empty pages on create. Allowed by spec. This is exactly why bucket pages are pre-formatted on disk and not logged (ADR-11): logging them would need 64 GiB of WAL and memory. Reject with 507 if `pageCount + bucketCount` would exceed the u32 page limit. Create holds the exclusive lock for the whole pre-format (seconds to minutes for huge counts); documented.
 

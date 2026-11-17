@@ -24,10 +24,10 @@ Use `binary.LittleEndian.PutUint16/32/64` and `Uint16/32/64` with **explicit off
 Pipeline, all before taking any DB lock:
 1. Read body through `http.MaxBytesReader(256 KiB)` ⇒ 413.
 2. Validate with `jsontext.Decoder` token by token:
-   - top-level must be an object ⇒ else `400 INVALID JSON`
-   - track depth, > 32 ⇒ `400 INVALID JSON`
-   - duplicate names: v2 rejects by default ⇒ `400 INVALID JSON`
-   - invalid UTF-8: v2 rejects by default ⇒ `400 INVALID JSON`
+   - top-level must be an object ⇒ else `400 INVALID_JSON`
+   - track depth, > 32 ⇒ `400 INVALID_JSON`
+   - duplicate names: v2 rejects by default ⇒ `400 INVALID_JSON`
+   - invalid UTF-8: v2 rejects by default ⇒ `400 INVALID_JSON`
 3. Produce the stored form: compact (no whitespace), original field order, numbers as written. `jsontext.Value.Compact()` does exactly this.
 4. Extract top-level scalar fields into a small `map[string]string` of **canonical text** (only what the query/primary key needs; nested objects/arrays have none).
 
@@ -39,16 +39,16 @@ Pipeline, all before taking any DB lock:
 | true/false/null | `true` / `false` / `null` |
 | object/array | none (never matches) |
 
-`34.0` → `34`, `3.4e1` → `34`, `-0` → `0`, `1e21` → `1000000000000000000000`. A number outside float64 range (`1e400`, `ParseFloat` returns `ErrRange`/±Inf) has **no canonical text** (never matches). As a primary key it is `400 INVALID KEY`. Test table: T-COD-03.
+`34.0` → `34`, `3.4e1` → `34`, `-0` → `0`, `1e21` → `1000000000000000000000`. A number outside float64 range (`1e400`, `ParseFloat` returns `ErrRange`/±Inf) has **no canonical text** (never matches). As a primary key it is `400 INVALID_KEY`. Test table: T-COD-03.
 
 ### Primary key rule (§6.5)
-- missing ⇒ `400 MISSING KEY`
+- missing ⇒ `400 MISSING_KEY`
 - string of 1–255 bytes, or a number that is whole and `|n| ≤ 2^53` ⇒ key = canonical text
-- anything else (object, array, bool, null, fraction, too long) ⇒ `400 INVALID KEY`
-- `42` and `"42"` are the same key ⇒ second insert is `409 DUPLICATE KEY`. T-COD-05.
+- anything else (object, array, bool, null, fraction, too long) ⇒ `400 INVALID_KEY`
+- `42` and `"42"` are the same key ⇒ second insert is `409 DUPLICATE_KEY`. T-COD-05.
 
 ### Record entry encoding (primary bucket / overflow page entry)
-`keyHash u64 | keyLength u16 | key bytes | payload (compact JSON)`. Entry length = `10 + len(key) + len(payload)`. Max record = largest entry that fits an empty page: `pageSize − 21 − 5`. Bigger ⇒ `413 RECORD TOO LARGE` (T-STO-10).
+`keyHash u64 | keyLength u16 | key bytes | payload (compact JSON)`. Entry length = `10 + len(key) + len(payload)`. Max record = largest entry that fits an empty page: `pageSize − 21 − 5`. Bigger ⇒ `413 RECORD_TOO_LARGE` (T-STO-10).
 
 ## Fuzz targets
 - `FuzzValidateJSON` — must never panic; accepted output must re-validate identically (round trip).

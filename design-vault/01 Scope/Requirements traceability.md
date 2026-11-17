@@ -61,7 +61,7 @@ Status legend: ✅ full · 🟡 simplified (see [[Scope and deltas]]) · ❌ out
 | All 12 routes in §7.3 (index create/drop answer 501) | T-API-01 |
 | Read envelope `total, limit, offset, plan, records` | T-API-01, T-QRY-04 |
 | `plan` ∈ {`primary-index`, `full-scan`} | T-QRY-03 |
-| Status/error codes: QUERY SYNTAX, INVALID JSON, MISSING KEY, INVALID KEY, INVALID NAME, MISSING QUERY, NO COLLECTION, NO RECORD, DUPLICATE KEY, ALREADY EXISTS, RECORD TOO LARGE, INTERNAL, RECOVERING, LIMIT REACHED, 415 | T-API-02, T-API-07 |
+| Status/error codes: QUERY_SYNTAX, INVALID_JSON, MISSING_KEY, INVALID_KEY, INVALID_NAME, MISSING_QUERY, NO_COLLECTION, NO_RECORD, DUPLICATE_KEY, ALREADY_EXISTS, RECORD_TOO_LARGE, INTERNAL, RECOVERING, LIMIT_REACHED, 415 | T-API-02, T-API-07 |
 | `/health`, `/stats` (reduced + `readersActive`, `readersMax`) | T-API-01, T-CON-06 |
 
 ## Coverage check

@@ -1,2 +1,7 @@
 .delta
-#asdasdddass
+/trafikd
+*.db
+*.db.wal
+*.test
+*.out
+design-vault/.obsidian/workspace*.json

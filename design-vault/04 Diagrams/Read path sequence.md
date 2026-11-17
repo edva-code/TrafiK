@@ -21,11 +21,11 @@ sequenceDiagram
     C->>A: GET /people?query=id=42
     A->>A: validate limit/offset
     A->>Q: Parse("id=42")
-    Q-->>A: Eq(id,42) or 400 QUERY SYNTAX + position
+    Q-->>A: Eq(id,42) or 400 QUERY_SYNTAX + position
     A->>E: View(fn)
     E->>E: mu.RLock(), readersActive++
     E->>K: Lookup("people")
-    K-->>E: Collection or 404 NO COLLECTION
+    K-->>E: Collection or 404 NO_COLLECTION
     E->>Q: Plan(ast, coll)
     Q-->>E: primary-index, bucket 35
     loop each page in bucket chain

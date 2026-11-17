@@ -49,13 +49,13 @@ Readers (under RLock) read the `dirty` map; only `Publish`/`Checkpoint` write it
 `Tx.Alloc(type)` = take `hdr.pageCount`, increment it in the tx's header copy, create a zeroed page in the working set with `dataStart = pageSize`. Page 0 joins the working set so the new `pageCount` is logged in the same commit group (§6.9).
 
 `Tx.PreformatRun(n, type)` for a new collection's bucket pages is **different** (ADR-11), because `bucketCount` may be up to 16,777,216 (64 GiB at 4 KiB) and must not go through the working set or the WAL:
-1. `base = tx.hdr.pageCount`; check `base + n ≤ 2^32 − 1` else `507 LIMIT REACHED`.
+1. `base = tx.hdr.pageCount`; check `base + n ≤ 2^32 − 1` else `507 LIMIT_REACHED`.
 2. Stream empty, sealed bucket pages (`pageId`, type 2, `dataStart = pageSize`, CRC) to `X.db` at ids `base … base+n−1` with `WriteAt` in chunks (e.g. 1 MiB); memory stays O(chunk).
 3. `f.Sync()` the db file (`faultpoint "create.after-preformat"`).
 4. `tx.hdr.pageCount += n`; page 0 joins the working set. Only the normal commit (catalog page + page 0) makes the run part of the database.
 A crash or error before the commit leaves bytes at ids ≥ the durable `pageCount`, which are ignored and later overwritten. Pre-formatted pages are clean (on disk), so they never enter the dirty table. Pre-format must run **before** any `Alloc` in the same Tx so the ids don't overlap.
 
-Limit: `pageCount` is u32 ⇒ 16 TiB at 4 KiB. Overflow ⇒ `507 LIMIT REACHED`.
+Limit: `pageCount` is u32 ⇒ 16 TiB at 4 KiB. Overflow ⇒ `507 LIMIT_REACHED`.
 
 New pages exist only in the working set / dirty table until checkpoint, so the file may be *shorter* than `pageCount × pageSize` while running. That's fine: `Get` always checks the dirty table first. At checkpoint `WriteAt` extends the file.
 
