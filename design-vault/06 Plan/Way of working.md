@@ -4,7 +4,7 @@ updated: 2026-12-08
 ---
 # Way of working
 
-How we run the build: the method and why we picked it, the order we do the steps in (day by day), and how a step turns into commits and a PR. What each step contains is in [[Step-by-step build plan]]; what to ask the AI for each step and what its commits look like is in [[Prompt guide]]. Decision records: ADR-20, ADR-21, ADR-22 in [[Decision log]].
+How we run the build: the method and why we picked it, the order we do the steps in (day by day), and how a step turns into commits and a PR. What each step contains is in [[Step-by-step build plan]]. Decision records: ADR-20, ADR-21, ADR-22 in [[Decision log]].
 
 ## Is the plan good? (review of 8 Dec)
 **Short answer: the design is good. The schedule wasn't, and it is fixed below.**
@@ -83,7 +83,7 @@ Not scheduled, done only if time allows: 56, 61, 64, the long fuzz runs of 65, 6
 
 ## One step, start to finish
 1. Move the card to *In progress* and branch from fresh `main`: `git switch -c di/9-primary-key`.
-2. Read the linked design note. If something is unclear, ask a teammate, or ask the AI for an *explanation* ([[Prompt guide]]).
+2. Read the linked design note. If something is unclear, ask a teammate, or ask the AI for an *explanation*.
 3. Write the test from **Done when** and see it fail. Commit it: `test(codec): primary key rules (T-COD-05)`.
 4. Write code until the test passes. Commit every time it compiles and one more thing works: `feat(codec): accept whole numbers up to 2^53 as keys`, `fix(codec): reject empty string key`.
 5. `wsl bash -lc "go vet ./... && gofmt -l . && go test -race ./..."`.
@@ -93,7 +93,4 @@ Not scheduled, done only if time allows: 56, 61, 64, the long fuzz runs of 65, 6
 
 Commit messages: Conventional Commits (`feat`, `fix`, `test`, `refactor`, `docs`, `ci`, `chore`) with the package as the scope; one idea per commit.
 
-## AI prompts
-The prompt for every step, in the same day-by-day order as above, is in [[Prompt guide]].
-
-Links: [[Step-by-step build plan]] · [[Prompt guide]] · [[Implementation plan]] · [[Milestone plan]] · [[Decision log]]
+Links: [[Step-by-step build plan]] · [[Implementation plan]] · [[Milestone plan]] · [[Decision log]]

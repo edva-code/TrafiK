@@ -461,4 +461,4 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 ## If time runs short
 Cut in this order: steps 68–69 (LRU) → the long fuzz runs in 65 (keep the seeds) → 64 (model test) → 61 (stress) → 56 (FP5–FP11) → all of 57 except the torn-tail case.
 **Never cut:** 25–29 (WAL + recovery), 54–55 + the torn-tail case of 57 (that is exactly what the scope PDF promised for M9: kill before/after commit + torn log tail), 59 (S1 rendezvous proof), 63 (S1 demo).
-Day-by-day sequencing of these steps (walking skeleton first), and the dates by which to start cutting: [[Way of working]]. What to ask the AI and how commits look for each step: [[Prompt guide]].
+Day-by-day sequencing of these steps (walking skeleton first), and the dates by which to start cutting: [[Way of working]].
