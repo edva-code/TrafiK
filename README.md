@@ -1,8 +1,5 @@
 # TrafiK
-Software Design Project for Vilnius University
+Software Design Project for Vilnius University: a small non-relational database server written in Go.
 
-incredible project made by most ambitious VU unc students. We are happy to present a project to you guys.
-
-banger
-
-dekui
+## Build & run
+*Coming later: how to build, run and test the server in WSL.*
