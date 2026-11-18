@@ -1,0 +1,43 @@
+# CI: checks every push to main and every pull request.
+# Each step is a command you can also run yourself in WSL from the repo folder.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs the Go version written in go.mod (1.27.4).
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vet (finds common mistakes)
+        run: go vet ./...
+
+      # Lists committed Go files that are not formatted; the step fails if any are.
+      - name: Format check
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt -w on these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      # -race finds data races (S1); -count=1 turns off the test cache.
+      - name: Tests
+        run: go test -race -count=1 ./...
+
+      # The crash tests (step 54 onwards). Until they exist this finds no tests and passes.
+      - name: Crash tests
+        run: go test -run TestCrash -count=1 ./internal/engine
+
+      - name: Build
+        run: go build ./cmd/...
