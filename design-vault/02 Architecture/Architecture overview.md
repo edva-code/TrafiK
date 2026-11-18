@@ -35,7 +35,7 @@ We follow §6.1 but add an `engine` package as the single owner of the database 
 3. **Ack after fsync.** The HTTP response for a write is sent only after `wal.Append` returned from `fsync` (M8, NFR 5.2).
 4. **All file I/O is positional.** Only `ReadAt`/`WriteAt` (pread/pwrite) on the db file. No `Seek`, no `Read`, no `Write` on it. The shared file offset then does not exist as shared state.
 5. **One lock decides who runs.** Readers hold `db.mu.RLock()` for the whole request; a writer holds `db.mu.Lock()` from planning to after publish (and checkpoint, if triggered). Nothing else blocks across I/O.
-6. **Fail-stop after the log.** If anything goes wrong once a commit group has started reaching the WAL and cannot be cleanly rolled back (append error whose truncate fails, any `fsync` error, a panic between fsync and publish, any checkpoint I/O error), the DB enters the **poisoned** state: every later request gets `500 INTERNAL`, the process logs and exits non-zero, and the next start recovers from the WAL. An `fsync` is never retried (ADR-12). Otherwise memory and log disagree, and the next checkpoint would truncate acknowledged data away.
+6. **Fail-stop after the log.** If anything goes wrong once a commit group has started reaching the WAL and cannot be cleanly rolled back (append error whose truncate fails, any `fsync` error, a panic between fsync and publish, any checkpoint I/O error), the process **logs the error and exits** non-zero, and the next start recovers from the WAL (ADR-23). An `fsync` is never retried (ADR-12). Otherwise memory and log disagree, and the next checkpoint would truncate acknowledged data away.
 
 ## Request lifecycle
 ### Read (`GET /{collection}?query=…`)
@@ -57,7 +57,7 @@ We follow §6.1 but add an `engine` package as the single owner of the database 
 7. Unlock, respond. Details: [[Write path sequence]].
 
 ## Process lifecycle
-`Opening → (Recovering) → Ready → Closing → Closed` (+ `Poisoned`, terminal). Startup order is fixed (ADR-14):
+`Opening → (Recovering) → Ready → Closing → Closed`. Startup order is fixed (ADR-14):
 1. Open/create `X.db` and take the `flock` **before** binding the port, so a second process fails with "already open", not "address in use" (T-STO-11).
 2. Verify page 0 (magic, version, page size, header CRC). Failures exit immediately.
 3. Bind the listener and start serving; the ready gate answers `503 RECOVERING` (only `/health` answers 200).

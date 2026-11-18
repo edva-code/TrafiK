@@ -5,6 +5,9 @@ requirements: [NFR-5.4, S1, M9]
 ---
 # Page cache
 
+> [!warning] Partly dropped (ADR-23, 8 Dec)
+> The clean-page LRU is not built. Only the dirty table below is part of the design; ignore the LRU parts.
+
 Two separate structures with **different locking rules**. Mixing them up is the most likely S1 bug.
 
 | | Dirty table | Clean LRU (optional) |

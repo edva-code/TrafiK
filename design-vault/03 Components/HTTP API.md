@@ -42,7 +42,7 @@ Literal segments beat wildcards, so `/collections` and `/health` don't collide w
 - `http.Server{ReadHeaderTimeout: 5s, IdleTimeout: 60s}`; no global WriteTimeout (index-less full scans can be slow).
 - Startup order: `engine.Open` lock + header check **before** `net.Listen`; then serve; then recovery in the background behind the ready gate (ADR-14).
 - `ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)`; on done ⇒ `srv.Shutdown(10s)` ⇒ `db.Close()`.
-- `Shutdown` does **not** cancel running handlers' contexts. Set `srv.BaseContext` to a context the main goroutine cancels when the 10 s grace period ends, so long full scans (which check `ctx.Err()`) release the read lock and `db.Close()` can take Lock.
+- `Shutdown` waits for running requests to finish, then `db.Close()` takes Lock (ADR-23: no `BaseContext` cancellation).
 - Startup log states the bind address and the warning that exposing the port grants full access (NFR 5.5).
 
 ## Concurrency

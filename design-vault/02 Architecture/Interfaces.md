@@ -71,7 +71,7 @@ type Image struct { ID uint32; Buf []byte }
 type Options struct { NoSync bool; Hooks *Hooks }   // Hooks: FailNextWrite, FailNextSync (tests only, nil in production)
 Create(path string, pageSize uint32, o Options) (*Log, error)
 Open(path string, pageSize uint32, o Options) (*Log, error)
-(*Log) Append(firstLSN uint64, images []Image) (lastLSN uint64, err error) // errors.Is(err, ErrFatal) ⇒ poison
+(*Log) Append(firstLSN uint64, images []Image) (lastLSN uint64, err error) // errors.Is(err, ErrFatal) ⇒ log and exit
 (*Log) Sync() error
 (*Log) Reset() error
 (*Log) Size() int64
@@ -166,7 +166,6 @@ DeleteMatching(tx storage.Tx, l Loc, buckets []uint32, // nil = all buckets
 type Options struct {
     PageSize        uint32        // only used when creating
     CheckpointBytes int64         // default 16 MiB
-    CacheBytes      int64
     NoSync          bool          // tests only
     DemoReadDelay   time.Duration // S1 demo
     SerializeReads  bool          // S1 negative control

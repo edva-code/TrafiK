@@ -131,10 +131,8 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 - **Make:** page-header offset constants; `Page{ID, Buf}` with getters/setters for each header field; `NewPage(id, type, pageSize)` (`dataStart = pageSize`); `Seal()` (stores the checksum); `VerifyChecksum()`.
 - **Done when:** golden page bytes vs `testdata/page.hex` (rest of T-STO-03); flipping any single byte of a sealed page fails verification.
 
-### 14 · IQ · Page decode validation
-- **Needs:** 18 (done Wed 16; until then `Get` runs on checksums alone) · **Spec:** [[Slotted pages and compaction]] § Decode validation
-- **Make:** `Validate(page, expectedID, pageCount)` checking pageId, type, slot directory bounds, dataStart, tombstoneCount, overflowNext range, every slot's offset/length. Returns `ErrCorrupt` with what failed. Call it from the pager's `Get`, right after the checksum check.
-- **Done when:** a table test breaks each rule once; a page with the wrong pageId on disk ⇒ `ErrCorrupt` through `Get` (rest of T-STO-04); `FuzzPageDecode` (T-STO-F1) on random buffers never panics.
+### 14 · ~~Page decode validation~~ (dropped, ADR-23)
+The checksum already detects corruption (NFR 5.5). `Get` checks only that the stored `pageId` matches the requested id; that is part of step 18.
 
 ### 15 · SD · Slotted page, part 1: insert and read
 - **Needs:** 13
@@ -153,8 +151,8 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 
 ### 18 · SD · Pager, part 2: Get, dirty table, Publish
 - **Needs:** 13, 17
-- **Make:** in-memory current header; dirty table `map[uint32]*Page`; `Get(id)`: `id ≥ pageCount` ⇒ error, dirty table, otherwise fresh buffer + `ReadAt` (short read ⇒ corrupt) + checksum (step 14 adds `Validate` here later); `Publish(pages, newHeader)`; read/miss counters as `atomic.Uint64`. No `Seek`/`Read`/`Write` anywhere.
-- **Done when:** a page with a broken checksum on disk ⇒ `ErrCorrupt`; `Get` after `Publish` returns the new page without touching the file.
+- **Make:** in-memory current header; dirty table `map[uint32]*Page`; `Get(id)`: `id ≥ pageCount` ⇒ error, dirty table, otherwise fresh buffer + `ReadAt` (short read ⇒ corrupt) + checksum + stored `pageId` equals `id`; `Publish(pages, newHeader)`; read/miss counters as `atomic.Uint64`. No `Seek`/`Read`/`Write` anywhere.
+- **Done when:** a page with a broken checksum or the wrong `pageId` on disk ⇒ `ErrCorrupt` (T-STO-04); `Get` after `Publish` returns the new page without touching the file.
 
 ---
 
@@ -162,7 +160,7 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 
 ### 19 · SD · DB, View, Update
 - **Needs:** 18 · **Spec:** [[Concurrency and locking]]
-- **Make:** `engine.Options`; `engine.Open(path, opts)` = storage open + header check only (no recovery yet); `DB.mu sync.RWMutex`; `View(ctx, fn)` (RLock, defer RUnlock); `Update(ctx, fn)` (Lock, new Tx, run fn, commit or drop, defer Unlock); `View` satisfies `PageSource`; `ready` and `poisoned` as `atomic.Bool`.
+- **Make:** `engine.Options`; `engine.Open(path, opts)` = storage open + header check only (no recovery yet); `DB.mu sync.RWMutex`; `View(ctx, fn)` (RLock, defer RUnlock); `Update(ctx, fn)` (Lock, new Tx, run fn, commit or drop, defer Unlock); `View` satisfies `PageSource`; `ready` as `atomic.Bool`.
 - **Done when:** a panic inside `fn` still releases the lock (a following `Update` doesn't hang).
 
 ### 20 · SD · Tx working set
@@ -198,14 +196,14 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 
 ## Phase 5 — Durability in the engine
 
-### 25 · SD · Durable commit and poisoning
+### 25 · SD · Durable commit and fail-stop
 - **Needs:** 21, 24
-- **Make:** commit = seal → `faultpoint "tx.before-wal"` → `Append` → `Sync` → publish → apply catalog delta → `faultpoint "tx.after-publish"`. A fatal append error, a `Sync` error, or a panic after `Sync` started ⇒ set `poisoned`, log it, return INTERNAL. Every `View`/`Update` checks `poisoned` first.
-- **Done when:** T-WAL-11 (append error rolled back and the next write still works; `Sync` error ⇒ every following call fails INTERNAL).
+- **Make:** commit = seal → `faultpoint "tx.before-wal"` → `Append` → `Sync` → publish → apply catalog delta → `faultpoint "tx.after-publish"`. A fatal append error or a `Sync` error ⇒ log it and **exit the process** (`os.Exit(1)`); the next start recovers from the WAL (ADR-23).
+- **Done when:** T-WAL-11 (an append error is rolled back and the next write still works; a `Sync` error makes a child process exit 1, and reopening recovers every acknowledged write).
 
 ### 26 · SD · Checkpoint
 - **Needs:** 25
-- **Make:** `checkpoint()` under the writer's lock: write dirty pages except page 0, sorted by id (`faultpoint "ckpt.mid-write"` after half) → `Sync` (`"ckpt.after-data-sync"`) → page 0 from the in-memory header with `lastCheckpoint` = last LSN → `Sync` → `Reset` (`"ckpt.after-truncate"`) → clear dirty table. Any error ⇒ poisoned. Called at the end of `Update` when `wal.Size() ≥ CheckpointBytes`.
+- **Make:** `checkpoint()` under the writer's lock: write dirty pages except page 0, sorted by id (`faultpoint "ckpt.mid-write"` after half) → `Sync` (`"ckpt.after-data-sync"`) → page 0 from the in-memory header with `lastCheckpoint` = last LSN → `Sync` → `Reset` (`"ckpt.after-truncate"`) → clear dirty table. Any error ⇒ log and exit (as in step 25). Called at the end of `Update` when `wal.Size() ≥ CheckpointBytes`.
 - **Done when:** T-WAL-07 (dirty table never exceeds the threshold plus one request); after a checkpoint the file holds every page and the WAL holds only its header.
 
 ### 27 · SD · Clean close
@@ -331,7 +329,7 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 
 ### 48 · IQ · Middleware
 - **Needs:** 47
-- **Make:** recover (500 + stack in the log); ready/poison gate (503 RECOVERING except `/health`; 500 when poisoned); request log (status capture, per-request struct for `plan`/`matched`, one `slog` line); body limit 256 KiB ⇒ 413; media type via `mime.ParseMediaType` ⇒ 415; strict URL parameters (`query`, `limit`, `offset`, once each).
+- **Make:** recover (500 + stack in the log); ready gate (503 RECOVERING except `/health`); request log (status capture, per-request struct for `plan`/`matched`, one `slog` line); body limit 256 KiB ⇒ 413; media type via `mime.ParseMediaType` ⇒ 415; strict URL parameters (`query`, `limit`, `offset`, once each).
 - **Done when:** T-API-03, T-API-05, T-API-07, T-API-10 against stub handlers.
 
 ### 49 · IQ · Collection handlers
@@ -356,7 +354,7 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 
 ### 53 · IQ · `trafikd` main
 - **Needs:** minimal version (Mon 14): 50 (`-db`, `-addr`, open, serve only). Full version (Thu 17): 52, 29.
-- **Make:** flags (`-db` required, `-addr` 127.0.0.1:7070, `-page-size`, `-checkpoint-bytes`, `-cache-bytes`, `-demo-read-delay`, `-serialize-reads`); JSON `slog`; order: `engine.Open` (exit 1 with the message on failure) → `net.Listen` → serve → `db.Recover()` in a goroutine; startup warning about the bind address; `signal.NotifyContext` → `Shutdown(10s)` → cancel `BaseContext` → `db.Close()`.
+- **Make:** flags (`-db` required, `-addr` 127.0.0.1:7070, `-page-size`, `-checkpoint-bytes`, `-demo-read-delay`, `-serialize-reads`); JSON `slog`; order: `engine.Open` (exit 1 with the message on failure) → `net.Listen` → serve → `db.Recover()` in a goroutine; startup warning about the bind address; `signal.NotifyContext` → `Shutdown` (waits for running requests) → `db.Close()`.
 - **Done when:** T-API-08, T-API-09; manual smoke test in WSL with `curl`: create, insert, query, kill -9, restart, data still there.
 
 ---
@@ -368,20 +366,13 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 - **Make:** `TestCrashChild` (reads `TRAFIK_CRASH_AT`, `TRAFIK_DB`, `TRAFIK_VICTIM`; opens; writes a fixed baseline; runs the victim); parent `runCrash(point, victim)` (expects exit 137, reopens in-process); `checkInvariants` (all four post-case checks from the matrix).
 - **Done when:** a dry run with no fault point set passes the invariant checker.
 
-### 55 · SD · Crash matrix, part 1
+### 55 · SD · Crash matrix and torn tail
 - **Needs:** 54
-- **Make:** table rows FP1–FP4 × victims {insert, multi-record delete, collection create} with the expected outcome per row (FP2 = all or nothing).
-- **Done when:** all rows pass.
+- **Make:** table rows FP1–FP4 × victims {insert, multi-record delete, collection create} with the expected outcome per row (FP2 = all or nothing). Plus the torn-tail case: cut the WAL at every byte offset, reopen through the engine, and check that exactly the whole groups before the cut survive.
+- **Done when:** all rows and the torn-tail case pass; T-WAL-06 complete.
 
-### 56 · SD · Crash matrix, part 2
-- **Needs:** 55
-- **Make:** FP5–FP11 rows (FP8 runs recovery as the child and crashes it).
-- **Done when:** all rows pass, plus T-CAT-05 checks after each.
-
-### 57 · SD · Corruption cases
-- **Needs:** 54 for the torn-tail case (never cut); 56 for the rest
-- **Make:** torn tail at every offset (end to end, through the engine), flipped checksum in group 2 of 3, torn data page after FP5, wrong WAL page size, bad magic/version/header CRC, WAL shorter than its header, stale entries after the tail, fsync failure ⇒ poisoned.
-- **Done when:** every case gives the expected result; T-WAL-06 complete.
+### 56–57 · ~~Crash points FP5–FP11, other corruption cases~~ (dropped, ADR-23)
+Beyond what the scope PDF promised for M9 (kill before/after commit + torn log tail, all in 55). Bad magic, version and header CRC are already tested in step 12 (T-STO-04).
 
 ---
 
@@ -397,15 +388,8 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 - **Make:** T-CON-01 exactly as in [[Concurrent readers demo]] §1, 16 readers doing real full-scan queries, 5 s timeout; negative control with `SerializeReads` expected to time out (as a subtest that asserts the timeout).
 - **Done when:** the positive test passes and the negative control times out as expected.
 
-### 60 · DI · Visibility and fairness
-- **Needs:** 59
-- **Make:** T-CON-02 (batches of 100 via one `Update`; HTTP variant with delete by `batch=k`); T-CON-03 (16 readers looping, 50 writes finish within a bound).
-- **Done when:** both pass under `-race`.
-
-### 61 · DI · Stress test
-- **Needs:** 60
-- **Make:** T-CON-04: 16 readers + 1–4 writers doing random operations for 30 s (shorter with `-short`, which CI uses), then compare against a model kept by the writers.
-- **Done when:** passes under `-race` with no data race reported.
+### 60–61 · ~~Visibility, fairness and stress tests~~ (dropped, ADR-23)
+S1 asks to show ≥ 10 concurrent reads: step 59 proves it in a test and step 63 in the demo, whose phase 2 also shows that a write is never seen half-done.
 
 ### 62 · IQ · Demo client, part 1
 - **Needs:** 53, 58
@@ -421,15 +405,8 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 
 ## Phase 12 — Hardening and delivery
 
-### 64 · IQ · Model-based test
-- **Needs:** 57
-- **Make:** T-MOD-01: fixed seed + one random seed, 10k ops (insert, replace, delete, query, close/reopen, child-process crash) on 512 B pages with 2 buckets, compared to a `map[string][]byte` after every step. Print the seed on failure.
-- **Done when:** passes with both seeds.
-
-### 65 · ALL · Fuzz runs
-- **Needs:** 11, 14, 24, 43
-- **Make:** run each fuzz target for 10 minutes in WSL; fix every finding and add the failing input to the corpus.
-- **Done when:** all targets run 10 minutes clean.
+### 64–65 · ~~Model-based test, 10-minute fuzz runs~~ (dropped, ADR-23)
+The unit tests and the fuzz seeds of steps 11, 24 and 43 (run by `go test` every time) already show that bad input doesn't crash the server.
 
 ### 66 · DI · Benchmarks
 - **Needs:** 53
@@ -441,15 +418,8 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 - **Make:** build/run in WSL, flags, endpoints with examples (including `%26` in queries), limits table, what is simplified (from [[Scope and deltas]]), bind warning, 501 index endpoints, memory bound (checkpoint threshold + largest request), latency of huge `bucketCount` creates, how to run tests, crash tests and the demo.
 - **Done when:** a member who didn't write it follows it from a clean clone and everything works.
 
-### 68 · SD · Optional clean-page LRU, part 1 (cut-line item 1)
-- **Needs:** 18 · **Spec:** [[Page cache]]
-- **Make:** LRU (`container/list` + map, own `sync.Mutex` only around map/list operations, byte budget from `-cache-bytes`); `Get` miss path inserts; `Publish` removes the id.
-- **Done when:** T-CON-05; LRU order unit test.
-
-### 69 · SD · Optional clean-page LRU, part 2
-- **Needs:** 68
-- **Make:** checkpoint moves flushed pages into the LRU; `cacheHitRate` in `/stats`; rerun the benchmarks.
-- **Done when:** all earlier tests still pass; hit rate shows in `/stats`.
+### 68–69 · ~~Clean-page LRU cache~~ (dropped, ADR-23)
+Never required. Clean pages are read from the file each time (the OS caches them anyway); `/stats` leaves out `cacheHitRate`.
 
 ### 70 · ALL · Final verification and demo rehearsal
 - **Needs:** all of the above that were not cut
@@ -459,6 +429,6 @@ The repo stays where it is (`C:\Users\<you>\Code\TrafiK`). Nobody moves it into 
 ---
 
 ## If time runs short
-Cut in this order: steps 68–69 (LRU) → the long fuzz runs in 65 (keep the seeds) → 64 (model test) → 61 (stress) → 56 (FP5–FP11) → all of 57 except the torn-tail case.
-**Never cut:** 25–29 (WAL + recovery), 54–55 + the torn-tail case of 57 (that is exactly what the scope PDF promised for M9: kill before/after commit + torn log tail), 59 (S1 rendezvous proof), 63 (S1 demo).
+The extras are already gone (ADR-23: steps 14, 56–57, 60–61, 64–65, 68–69). What is left covers the requirements, so cut only in this order: step 66 shrinks to one table row → step 11 and 43 (fuzz seeds) → the `-serialize-reads` negative control in 59.
+**Never cut:** 25–29 (WAL + recovery), 54–55 (crash matrix + torn tail: exactly what the scope PDF promised for M9), 59 (S1 rendezvous proof), 63 (S1 demo).
 Day-by-day sequencing of these steps (walking skeleton first), and the dates by which to start cutting: [[Way of working]].

@@ -24,7 +24,7 @@ Problems found and fixed in three passes today:
    - **The old dates assumed about four steps per person per day.** The schedule below assumes three on weekdays and two on weekend days. At that pace the first end-to-end `curl` is Monday 14, not Friday 11.
    - **SD was the bottleneck.** Steps 4 and 14 moved to IQ.
 
-**The real risk is time, not design.** About 70 one-hour steps, three people, 13 days including today, no code yet. There's no spare day left in the calendar. The buffer is the cut list, and the tripwires below say when to use it.
+**The real risk is time, not design.** About 60 one-hour steps (after ADR-23), three people, 13 days including today, no code yet. There's no spare day left in the calendar. The buffer is the cut list, and the tripwires below say when to use it.
 
 ## Method: what we picked, and why not the alternatives
 **In one line:** Scrumban (a Kanban board with a WIP limit, plus a weekly review and planning slot), built as a walking skeleton in vertical slices, with GitHub flow, test-first steps, and fixed time with variable scope.
@@ -63,23 +63,23 @@ Pace: about three steps per person on a weekday and two on a weekend day, plus r
 | **Sun 13** | 21 | 37 · 33 *(on the fake)* | 45 *(on the fake)* | The engine commits in memory; inserts overflow into chained pages; the executor pages results with `total` |
 | **Mon 14** · meeting 20:00 | 22 · 23 | 39 · 34 (+ catalog/index tests on the real engine) | 49 + 50 for `POST`/`GET` · minimal 53 | **Walking skeleton:** `curl` creates a collection, inserts, gets by `id`. Data is gone after a restart; that's expected without the WAL |
 | **Tue 15** | 24 · 25 | 38 · 40 | 46 · then 49 + 50 rest (`PUT`, `DELETE`, drop) once 40 is in | Every write reaches the WAL and is fsynced before the reply; all CRUD works over HTTP |
-| **Wed 16** | 26 · 27 | 11 · 58 | 51 · 52 · 14 | Checkpoint and clean close leave one file; `/stats`; every §7.4 code reachable over HTTP; 64 connections |
-| **Thu 17** | 28 · 29 | 59 · 60 | full 53 (shutdown part first, recovery goroutine once 29 is in) | **`kill -9` + restart keeps every acknowledged write.** S1 rendezvous proof green. Start the 10-minute fuzz runs (65) overnight |
-| **Fri 18** | 54 · 55 | 35 · 66 | 62 · 63 | Crash matrix FP1–FP4 green; the demo prints 16 overlapping readers; benchmark numbers |
-| **Sat 19** | torn-tail case of 57 · then 56 if time | 61 if time, otherwise review and help SD | 67 | **Feature freeze at 18:00.** README complete; a teammate who didn't write it follows it from a clean clone |
+| **Wed 16** | 26 · 27 | 11 · 58 | 51 · 52 | Checkpoint and clean close leave one file; `/stats`; every §7.4 code reachable over HTTP; 64 connections |
+| **Thu 17** | 28 · 29 | 59 · 66 | full 53 (shutdown part first, recovery goroutine once 29 is in) | **`kill -9` + restart keeps every acknowledged write.** S1 rendezvous proof green |
+| **Fri 18** | 54 · 55 | 35 | 62 · 63 | Crash matrix FP1–FP4 and the torn tail green; the demo prints 16 overlapping readers; benchmark numbers |
+| **Sat 19** | fix and review | fix and review | 67 | **Feature freeze at 18:00.** README complete; a teammate who didn't write it follows it from a clean clone |
 | **Sun 20** | 70 (ALL) | ← | ← | Every in-scope row of [[Requirements traceability]] green; demo rehearsed twice |
 
-Not scheduled, done only if time allows: 56, 61, 64, the long fuzz runs of 65, 68–69. That's the cut list at the end of [[Step-by-step build plan]].
+Dropped on 8 Dec as beyond the requirements (ADR-23): 14, 56–57, 60–61, 64–65, 68–69. Sat 19 is now buffer for fixes and reviews.
 
 ### Tripwires (decide on the day, not later)
 | When | If this isn't merged | Then |
 |---|---|---|
 | Fri 11, evening | Pager (17, 18) | IQ takes step 19 on Saturday; SD goes on with 20. |
-| Mon 14, 20:00 meeting | The `curl` round trip | Cut now: 68–69, 64, 61, 56 and the long fuzz runs. Re-plan Tue–Thu at the meeting. |
-| Thu 17, evening | Recovery (29) and its test | Friday everyone works on durability: 54, 55, torn tail. 66 shrinks to one table row. |
+| Mon 14, 20:00 meeting | The `curl` round trip | Use Sat 19 as catch-up and re-plan Tue–Thu at the meeting; then the cut list in [[Step-by-step build plan]]. |
+| Thu 17, evening | Recovery (29) and its test | Friday everyone works on durability: 54, 55. 66 shrinks to one table row. |
 | Sat 19, 18:00 | — | Feature freeze. After that only bug fixes, README and rehearsal. |
 
-**Never cut:** 25–29 (WAL + recovery), 54–55 + the torn-tail case of 57, 59 (S1 proof), 63 (S1 demo), `-race` in CI.
+**Never cut:** 25–29 (WAL + recovery), 54–55 (crash matrix + torn tail), 59 (S1 proof), 63 (S1 demo), `-race` in CI.
 
 ## One step, start to finish
 1. Move the card to *In progress* and branch from fresh `main`: `git switch -c di/9-primary-key`.

@@ -3,6 +3,9 @@ tags: [testing, m9]
 ---
 # Crash test matrix (T-WAL-06)
 
+> [!warning] Partly dropped (ADR-23, 8 Dec)
+> Only FP1–FP4 and the torn-tail case are built (step 55). Rows FP5–FP11 and the other corruption cases are dropped.
+
 ## Harness
 1. Test `TestCrash/<point>` starts the **test binary itself** as a child: `exec.Command(os.Args[0], "-test.run=^TestCrashChild$")` with env `TRAFIK_CRASH_AT=<point>`, `TRAFIK_DB=<tmp>/x.db`.
 2. Child opens the db, inserts a known baseline (acknowledged), then performs the *victim* operation. `faultpoint.Hit(<point>)` calls `os.Exit(137)` — no defers, no close, no flush: like `kill -9`.
@@ -36,7 +39,7 @@ tags: [testing, m9]
 | WAL shorter than its header | `cleanShutdown=0`, WAL truncated to 0..11 bytes | treated as empty log, open succeeds |
 | Stale entries after the tail | append a valid-checksum group with a non-contiguous LSN after the real tail | stale group not applied |
 | Append error | test hook makes the WAL `WriteAt` fail mid-group (not exit) | request fails, WAL truncated back; next write + crash ⇒ next write recovered (T-WAL-11) |
-| fsync error | test hook makes WAL `Sync` fail | DB poisoned, all requests 500, restart recovers |
+| fsync error | test hook makes WAL `Sync` fail | process exits 1, restart recovers |
 | Bad db magic / version / header CRC | edit bytes 0, 8 or 35 | open refused |
 
 ## Invariants checked after **every** case

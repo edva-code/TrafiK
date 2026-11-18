@@ -35,8 +35,8 @@ The order to build the database in, one reviewable PR at a time. Every step name
 | SD3 | `storage`: pager | SD1, DI1 (flock) | `Open` (O_CREATE → flock → initialise-if-empty → verify; `-page-size` mismatch refused), `Get` (dirty → file, `ReadAt` only), dirty table, `Publish`, in-memory header | T-STO-01, T-STO-04, T-STO-11 |
 | SD4 | `engine` skeleton | SD3 | `DB.mu` RWMutex, `View`, `Update`, `Tx` working set (`Get`/`Writable`/`Alloc`/`PreformatRun`), **in-memory commit** = seal + publish + apply header copy (WAL slot left empty). This unblocks DI3/DI4. | unit tests: rollback leaves nothing; Writable never returns a published page |
 | SD5 | `wal`: format | DI1 | Header, entry encode/decode, contiguous LSNs, `Append` (chunked `WriteAt` at tracked offset, truncate-back on error), `Sync`, `Reset` (truncate + sync), reader with every stop rule, create + dir fsync | T-WAL-01, T-WAL-02, T-WAL-03, T-WAL-F1 |
-| SD6 | commit path | SD4, SD5 | `Tx.commit`: seal → `wal.Append` → fsync → publish → apply catalog delta; `poisoned` flag + gate; fault points `tx.before-wal`, `wal.*`, `tx.after-publish` | T-WAL-11, crash FP1–FP4 |
-| SD7 | checkpoint + close | SD6 | Threshold trigger inside the writer's lock; page 0 written last from the in-memory header; poison on error; `Close` (checkpoint → clean flag → delete WAL → dir fsync → unlock) | T-WAL-05, T-WAL-07, FP5–FP7, FP9 |
+| SD6 | commit path | SD4, SD5 | `Tx.commit`: seal → `wal.Append` → fsync → publish → apply catalog delta; log and exit on fatal errors (ADR-23); fault points `tx.before-wal`, `wal.*`, `tx.after-publish` | T-WAL-11, crash FP1–FP4 |
+| SD7 | checkpoint + close | SD6 | Threshold trigger inside the writer's lock; page 0 written last from the in-memory header; log and exit on error; `Close` (checkpoint → clean flag → delete WAL → dir fsync → unlock) | T-WAL-05, T-WAL-07, (FP5–FP11 dropped, ADR-23) |
 | SD8 | recovery + startup | SD7 | Full open sequence (ADR-13/14): clean → drop WAL; unclean → replay, skip ≤ `lastCheckpoint`, re-read page 0, checkpoint, create WAL, then `cleanShutdown=0`; `ready` flag; recovery log line | T-WAL-04, T-WAL-08, T-WAL-09, T-WAL-10, FP8, FP11 |
 | SD9 | crash harness + matrix | SD8, DI4 | Child-process harness (`TestCrashChild`), every FP × victim {insert, multi-delete, create}, corruption cases, post-case invariants | T-WAL-06, T-CAT-05, FP10 |
 
@@ -56,8 +56,8 @@ The order to build the database in, one reviewable PR at a time. Every step name
 | IQ1 | layout + CI | — | Directories from [[Go project layout]], CI workflow (vet, gofmt, `-race`, crash job, build), dependency-direction test | CI green on an empty skeleton |
 | IQ2 | `query` parser | DI1 | Lexer + recursive descent, positions, limits (8 KiB, depth 64), AST flattening, printer for the round-trip fuzz | T-QRY-01, T-QRY-02, T-QRY-F1 |
 | IQ3 | planner + executor | IQ2, DI4 | Plans (Eq / And / Or-by-buckets / full scan), executor (total, offset, limit, ctx check every N pages), DELETE-by-query inside a Tx (mark per page, compact once) | T-QRY-03..06 |
-| IQ4 | `api` | IQ3 | All 12 routes, middleware (recover, ready/poison gate, request log, body limit, media type, strict params), JSON 404/405, error mapping, envelopes, `/health`, `/stats` (pages/tombstones computed by walking chains under RLock) | T-API-01..07, T-API-10 |
-| IQ5 | `cmd/trafikd` | IQ4, SD8 | Flags, slog, startup order (lock → verify → listen → recover), `BaseContext` cancel, graceful shutdown | T-API-08, T-API-09 |
+| IQ4 | `api` | IQ3 | All 12 routes, middleware (recover, ready gate, request log, body limit, media type, strict params), JSON 404/405, error mapping, envelopes, `/health`, `/stats` (pages/tombstones computed by walking chains under RLock) | T-API-01..07, T-API-10 |
+| IQ5 | `cmd/trafikd` | IQ4, SD8 | Flags, slog, startup order (lock → verify → listen → recover), graceful shutdown | T-API-08, T-API-09 |
 
 ## Joint (after the tracks meet)
 
@@ -78,7 +78,7 @@ The order to build the database in, one reviewable PR at a time. Every step name
 - [ ] No lock taken outside `View`/`Update`; no `View` inside `View`; no lock held across network I/O
 - [ ] New shared state is added to the table in [[Concurrency and locking]]
 - [ ] Every error that reaches `api` is a `util.Error` with a §7.4 code
-- [ ] Every post-WAL failure path poisons (invariant 6); no retried `fsync`
+- [ ] Every post-WAL failure path logs and exits (invariant 6); no retried `fsync`
 - [ ] Every test carries its ID comment; [[Requirements traceability]] updated if IDs were added
 - [ ] `go test -race ./...` green locally
 

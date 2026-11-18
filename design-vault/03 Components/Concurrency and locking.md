@@ -39,14 +39,13 @@ Everything readers touch concurrently, and why it's safe:
 | `readersActive`, `readersMax` | inc/dec, CAS max | — | atomics |
 | WAL file | — | append under Lock | RWMutex |
 | `ready` flag | read | set at end of recovery | `atomic.Bool` |
-| `poisoned` flag | read (gate ⇒ 500) | set on post-log failure (invariant 6) | `atomic.Bool` |
 
 ## Rules that keep it correct
 1. **No lock upgrades.** A write never starts with RLock and "upgrades" (Go can't; it deadlocks). Writers take Lock from the start even for their read phase.
 2. **No re-entrant locking.** `View` must not call `View` (a waiting writer between two RLocks of one goroutine ⇒ deadlock). Lint by review; a test runs nested paths with a waiting writer.
 3. **Lock order:** `db.mu` → `cache.mu`. Nothing else.
 4. **Don't hold locks across network I/O.** Parse request before locking; write response after unlocking.
-5. **Context cancellation:** a client disconnect cancels `r.Context()`; the executor checks `ctx.Err()` every N pages during full scans and returns early, so abandoned scans don't block writers. Shutdown cancels the server's `BaseContext` after its grace period for the same reason. A writer checks `ctx` only **before** the WAL append; after that it always finishes.
+5. **Context cancellation:** a client disconnect cancels `r.Context()`; the executor checks `ctx.Err()` every N pages during full scans and returns early, so abandoned scans don't block writers. A writer checks `ctx` only **before** the WAL append; after that it always finishes.
 6. **Always run `go test -race`.** Any new shared field must appear in the table above.
 
 ## Fairness

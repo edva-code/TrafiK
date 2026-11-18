@@ -3,6 +3,9 @@ tags: [testing]
 ---
 # Test strategy
 
+> [!warning] Partly dropped (ADR-23, 8 Dec)
+> Dropped tests: T-STO-F1, T-CON-02..05, T-MOD-01, the 10-minute fuzz runs, and the poisoned part of T-WAL-11 (now: `fsync` error ⇒ process exits, reopen recovers).
+
 ## Layers
 | Layer | Where | Tooling | Runs in CI |
 |---|---|---|---|
@@ -62,7 +65,7 @@ tags: [testing]
 | T-WAL-08 | Recovery log line has replayed/skipped/discarded counts |
 | T-WAL-09 | Missing or short WAL with `cleanShutdown=0` ⇒ empty log; FP11 |
 | T-WAL-10 | LSN contiguity: stale/non-contiguous entries after the tail never applied; groups with LSN ≤ `lastCheckpoint` skipped |
-| T-WAL-11 | Append error ⇒ WAL rolled back to group start; later commits still recovered. fsync error ⇒ poisoned (500 to all) |
+| T-WAL-11 | Append error ⇒ WAL rolled back to group start; later commits still recovered. fsync error ⇒ process exits 1, reopen recovers every acknowledged write |
 | T-WAL-F1 | `FuzzWALReader` arbitrary log bytes ⇒ no panic, never applies an unchecked group |
 
 ### Catalog / index

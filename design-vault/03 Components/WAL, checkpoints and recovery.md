@@ -23,8 +23,8 @@ requirements: [M8, M9, NFR-5.2, NFR-5.5]
 1. Tx has working set `{pageId → *Page}` (always includes the catalog page with updated `recordCount`/`entryBytes`, plus page 0 if `pageCount` changed).
 2. **Seal** every page: compute and store its page CRC (page 0: header CRC).
 3. Write the images, then the commit entry, at the tracked end offset. Writing in chunks is fine (e.g. ≤ 1 MiB per `WriteAt`): atomicity comes from the commit entry being last plus its count check, not from a single syscall, and chunking avoids doubling memory for big DELETEs (`faultpoint "wal.before-write"` before the first byte / `"wal.after-write"` after the commit entry).
-   - **Any write error** ⇒ `Truncate(groupStartOffset)` + `Sync()` and return the error (the request fails, nothing acked). If the truncate or its sync fails ⇒ poisoned (invariant 6). Without this, a torn group followed by later good groups would hide them from recovery, because replay stops at the first bad entry.
-4. `f.Sync()` (`faultpoint "wal.after-sync"`). Only now is the write durable. **`Sync` error ⇒ poisoned**, never retried.
+   - **Any write error** ⇒ `Truncate(groupStartOffset)` + `Sync()` and return the error (the request fails, nothing acked). If the truncate or its sync fails ⇒ log and exit (invariant 6). Without this, a torn group followed by later good groups would hide them from recovery, because replay stops at the first bad entry.
+4. `f.Sync()` (`faultpoint "wal.after-sync"`). Only now is the write durable. **`Sync` error ⇒ log and exit**, never retried.
 5. Return to Tx ⇒ Publish ⇒ respond.
 
 Single-writer means no group-commit batching is needed. Throughput target 1,000 writes/s depends on the device's fsync latency; we report it, we don't promise it.
@@ -37,7 +37,7 @@ Trigger: after a commit when WAL size ≥ `-checkpoint-bytes` (default 16 MiB), 
 4. `wal.Reset()`: truncate to header, sync — `faultpoint "ckpt.after-truncate"`.
 5. Clear dirty table.
 
-Any error in 1–4 ⇒ poisoned; never continue to the next step.
+Any error in 1–4 ⇒ log and exit; never continue to the next step.
 
 Order matters: the log is emptied **only after** the data is on the device, so a crash anywhere in 1–4 is repaired by replaying the still-present log. A torn page in `X.db` is overwritten by its logged image.
 
