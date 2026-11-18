@@ -5,3 +5,4 @@
 *.test
 *.out
 design-vault/.obsidian/workspace*.json
+design-vault/.obsidian/cache
