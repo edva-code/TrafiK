@@ -1,0 +1,3 @@
+# Store and check out every text file with Unix line endings (LF).
+# Without this, Windows checkouts get CRLF and `gofmt -l` flags every Go file.
+* text=auto eol=lf
