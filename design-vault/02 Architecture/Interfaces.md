@@ -26,17 +26,17 @@ ErrNoCollection(name string)          // 404 NO_COLLECTION
 ErrNoRecord(key string)               // 404 NO_RECORD
 ErrDuplicateKey(key string)           // 409 DUPLICATE_KEY
 ErrAlreadyExists(what string)         // 409 ALREADY_EXISTS
-ErrRecordTooLarge(n, max int)         // 413 RECORD_TOO_LARGE
+ErrRecordTooLarge(msg string)         // 413 RECORD_TOO_LARGE (record, or body over 256 KiB)
 ErrInternal(msg string)               // 500 INTERNAL
-ErrCorrupt(msg string)                // 500 INTERNAL; also matches errors.Is(err, ErrCorruption)
+ErrCorrupt(msg string)                // 500 INTERNAL, message starts "corrupt database: "
 ErrRecovering()                       // 503 RECOVERING
 ErrLimitReached(msg string)           // 507 LIMIT_REACHED
-ErrMethodNotAllowed()                 // 405 METHOD_NOT_ALLOWED
+ErrMethodNotAllowed(method string)    // 405 METHOD_NOT_ALLOWED
 // Codes not named yet (open question in [[00 Home]]); placeholders until agreed:
-ErrUnsupportedMediaType()             // 415 ?
-ErrNotImplemented(what string)        // 501 ?
-ErrNotFound()                         // 404 ?  (unknown path)
-ErrInvalidParameter(msg string)       // 400 ?  (limit/offset/bucketCount, dropping the primary index)
+ErrUnsupportedMediaType(got string)   // 415 UNSUPPORTED_MEDIA_TYPE ?
+ErrNotImplemented(what string)        // 501 NOT_IMPLEMENTED ?
+ErrNotFound(path string)              // 404 NOT_FOUND ?  (unknown path)
+ErrInvalidParameter(msg string)       // 400 INVALID_PARAMETER ?  (limit/offset/bucketCount, dropping the primary index)
 
 PageChecksum(page []byte) uint32       // bytes 17–20 counted as zero, buffer not modified
 HeaderChecksum(page0 []byte) uint32    // bytes 0–34
