@@ -162,3 +162,30 @@ func TestPublishThenGet(t *testing.T) {
 		t.Error("Publish wrote to the file; that only happens at a checkpoint")
 	}
 }
+
+// Preformat writes healthy empty pages past the end, without changing the
+// header.
+func TestPreformat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	p := openPager(t, path, 512)
+	defer p.Close()
+
+	if err := p.Preformat(2, 5000, TypeBucket); err != nil { // over 1 MiB, so more than one chunk
+		t.Fatal(err)
+	}
+	if p.Header().PageCount != 2 {
+		t.Error("Preformat changed the header")
+	}
+	h := p.Header()
+	h.PageCount = 5002
+	p.Publish(nil, h)
+	for _, id := range []uint32{2, 2047, 2048, 5001} {
+		page, err := p.Get(id) // checks the checksum and the id
+		if err != nil {
+			t.Fatalf("page %d: %v", id, err)
+		}
+		if page.PageType() != TypeBucket || page.SlotCount() != 0 {
+			t.Errorf("page %d is not an empty bucket page", id)
+		}
+	}
+}

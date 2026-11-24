@@ -87,6 +87,7 @@ func (p *Page) SetOverflowNext(id uint32) {
 
 // The other fields only change through Insert, Delete and Compact.
 
+func (p *Page) setID(id uint32)    { binary.LittleEndian.PutUint32(p.Buf[pgID:], id) }
 func (p *Page) setSlotCount(n int) { binary.LittleEndian.PutUint16(p.Buf[pgSlotCount:], uint16(n)) }
 func (p *Page) setTombstones(n int) {
 	binary.LittleEndian.PutUint16(p.Buf[pgTombstones:], uint16(n))

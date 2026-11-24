@@ -165,6 +165,42 @@ func (p *Pager) Publish(pages []*Page, h Header) {
 	p.hdr = h
 }
 
+// Preformat writes n empty, sealed pages of the given type straight to the
+// file, starting at page id base. It's used to set up a new collection's
+// buckets, which may be millions of pages, so it writes them in chunks of
+// about 1 MiB and never holds more than one chunk in memory.
+//
+// It doesn't change the header: the pages only become part of the database
+// once the write that made them commits. Until then they're just bytes past
+// the end that nothing reads.
+func (p *Pager) Preformat(base, n uint32, pageType uint8) error {
+	size := int(p.hdr.PageSize)
+	perChunk := max(1, (1<<20)/size)
+	chunk := make([]byte, perChunk*size)
+	empty := NewPage(0, pageType, p.hdr.PageSize)
+
+	for done := uint32(0); done < n; {
+		count := min(uint32(perChunk), n-done)
+		for i := range count {
+			// Reuse the chunk buffer: copy in an empty page, give it its id
+			// and seal it.
+			page := &Page{ID: base + done + i, Buf: chunk[int(i)*size : int(i+1)*size]}
+			copy(page.Buf, empty.Buf)
+			page.setID(page.ID)
+			page.Seal()
+		}
+		off := int64(base+done) * int64(size)
+		if _, err := p.f.WriteAt(chunk[:int(count)*size], off); err != nil {
+			return err
+		}
+		done += count
+	}
+	return nil
+}
+
+// Sync flushes everything written to the file onto the disk.
+func (p *Pager) Sync() error { return p.f.Sync() }
+
 // Stats returns how many pages were asked for, and how many of those had
 // to be read from the file.
 func (p *Pager) Stats() (gets, fileReads uint64) {
