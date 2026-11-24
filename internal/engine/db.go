@@ -1,0 +1,102 @@
+package engine
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+
+	"github.com/edva-code/TrafiK/internal/storage"
+)
+
+// Options are the settings for opening a database.
+type Options struct {
+	PageSize        uint32 // only used when the database is created; 0 = default
+	CheckpointBytes int64  // log size that triggers a checkpoint (used from step 26)
+	NoSync          bool   // skip flushing to disk; for fast tests only
+}
+
+// DB is an open database.
+//
+// One lock guards everything: many reads may hold it at once, but a write
+// holds it alone. The lock is only taken inside View and Update, so nobody
+// can forget to release it.
+type DB struct {
+	mu    sync.RWMutex
+	pager *storage.Pager
+	opts  Options
+	ready atomic.Bool // false while the database is still starting up
+}
+
+// Open opens (or creates) the database at path.
+func Open(path string, o Options) (*DB, error) {
+	pager, err := storage.Open(path, o.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	db := &DB{pager: pager, opts: o}
+	// For now there's nothing to recover, so the database is ready at once.
+	// Recovery (step 28) will move this to the end of Recover.
+	db.ready.Store(true)
+	return db, nil
+}
+
+// Ready reports whether the database has finished starting up.
+func (db *DB) Ready() bool { return db.ready.Load() }
+
+// View runs fn as a read. Other reads may run at the same time; writes wait.
+func (db *DB) View(ctx context.Context, fn func(v *View) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	db.mu.RLock()
+	defer db.mu.RUnlock() // deferred, so a panic in fn still unlocks
+	return fn(&View{db: db})
+}
+
+// Update runs fn as a write, with nothing else running. If fn returns nil
+// its changes are committed; if it returns an error (or panics) they are
+// thrown away and the database is exactly as before.
+func (db *DB) Update(ctx context.Context, fn func(tx *Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	tx := newTx(db)
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.commit()
+}
+
+// Close closes the database. Waits for running reads and writes to finish.
+func (db *DB) Close() error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.pager == nil {
+		return nil // already closed
+	}
+	err := db.pager.Close()
+	db.pager = nil
+	db.ready.Store(false)
+	return err
+}
+
+// View is a read in progress. It's only valid inside the View call.
+type View struct {
+	db *DB
+}
+
+// Get returns page id. Don't change it.
+func (v *View) Get(id uint32) (*storage.Page, error) {
+	return v.db.pager.Get(id)
+}
+
+// Header returns the database header as of this read.
+func (v *View) Header() storage.Header {
+	return v.db.pager.Header()
+}
+
+// View can be handed to anything that just reads pages.
+var _ storage.PageSource = (*View)(nil)
