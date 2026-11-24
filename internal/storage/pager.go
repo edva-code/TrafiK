@@ -1,0 +1,177 @@
+package storage
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+
+	"github.com/edva-code/TrafiK/internal/util"
+)
+
+// Pager is the only thing that touches the database file. Everything else
+// asks it for pages by number.
+//
+// Changed pages don't go to the file straight away. They wait in memory in
+// the "dirty" table (they're already safe in the log by then), and a
+// checkpoint writes them out later. So Get always looks there first.
+//
+// Locking is the engine's job: many readers may call Get at once, but
+// Publish only runs when no reader is active. Under that rule the dirty map
+// needs no lock of its own, because Go maps are safe to read from many
+// goroutines as long as nobody writes at the same time.
+type Pager struct {
+	f     *os.File
+	path  string
+	hdr   Header
+	dirty map[uint32]*Page
+
+	gets      atomic.Uint64 // pages asked for
+	fileReads atomic.Uint64 // of those, how many had to be read from the file
+}
+
+// Open opens the database at path, creating it if the file is new or empty.
+//
+// pageSize is the -page-size flag: 0 means "not given". It's used when
+// creating the database (default 4096). For an existing database it may be
+// left out; if it is given, it must match the file.
+func Open(path string, pageSize uint32) (*Pager, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	// Lock before looking inside, so two programs can't both decide the
+	// file is new and set it up at the same time.
+	if err := util.LockFile(f, path); err != nil {
+		f.Close()
+		return nil, err
+	}
+
+	info, err := f.Stat()
+	var hdr Header
+	switch {
+	case err != nil:
+	case info.Size() == 0:
+		hdr, err = create(f, path, pageSize)
+	default:
+		hdr, err = readHeader(f, path, pageSize)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &Pager{f: f, path: path, hdr: hdr, dirty: make(map[uint32]*Page)}, nil
+}
+
+// create sets up a new database: page 0 (the header) and page 1 (an empty
+// list of collections), written in one go and flushed to the disk.
+func create(f *os.File, path string, pageSize uint32) (Header, error) {
+	if pageSize == 0 {
+		pageSize = DefaultPageSize
+	}
+	if err := CheckPageSize(pageSize); err != nil {
+		return Header{}, err
+	}
+	hdr := NewHeader(pageSize)
+	catalog := NewPage(1, TypeCatalog, pageSize)
+	catalog.Seal()
+
+	if _, err := f.WriteAt(append(hdr.Encode(), catalog.Buf...), 0); err != nil {
+		return Header{}, err
+	}
+	if err := f.Sync(); err != nil {
+		return Header{}, err
+	}
+	// Also flush the folder, so the new file's name itself survives a crash.
+	return hdr, syncDir(filepath.Dir(path))
+}
+
+// readHeader reads and checks the header of an existing database. A file we
+// can't read is never changed or deleted: the user decides what to do.
+func readHeader(f *os.File, path string, pageSize uint32) (Header, error) {
+	buf := make([]byte, HeaderSize)
+	n, _ := f.ReadAt(buf, 0)
+	hdr, err := DecodeHeader(buf[:n])
+	if err != nil {
+		return Header{}, fmt.Errorf("%s is corrupt or was not fully created (%v); if you just created it, delete it", path, err)
+	}
+	if pageSize != 0 && pageSize != hdr.PageSize {
+		return Header{}, fmt.Errorf("%s uses %d-byte pages, but -page-size %d was given", path, hdr.PageSize, pageSize)
+	}
+	return hdr, nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// Header returns a copy of the current header.
+func (p *Pager) Header() Header { return p.hdr }
+
+// Get returns page id. It checks memory first, then reads the file, and
+// checks that what it read is a healthy page with the right number.
+// Don't change the returned page; Clone it first.
+func (p *Pager) Get(id uint32) (*Page, error) {
+	p.gets.Add(1)
+	if id >= p.hdr.PageCount {
+		return nil, util.ErrCorrupt(fmt.Sprintf("page %d is past the end of the database (%d pages)", id, p.hdr.PageCount))
+	}
+	if page, ok := p.dirty[id]; ok {
+		return page, nil
+	}
+
+	p.fileReads.Add(1)
+	size := int64(p.hdr.PageSize)
+	buf := make([]byte, size) // a fresh buffer each time: pages are never shared or reused
+	n, err := p.f.ReadAt(buf, int64(id)*size)
+	if n < len(buf) {
+		if err == nil || errors.Is(err, io.EOF) {
+			return nil, util.ErrCorrupt(fmt.Sprintf("page %d is missing from the file", id))
+		}
+		return nil, fmt.Errorf("read page %d: %w", id, err)
+	}
+
+	page := &Page{ID: id, Buf: buf}
+	if id == 0 {
+		// Page 0 is the header, which has its own layout and checksum.
+		if _, err := DecodeHeader(buf); err != nil {
+			return nil, util.ErrCorrupt("page 0: " + err.Error())
+		}
+		return page, nil
+	}
+	if err := page.VerifyChecksum(); err != nil {
+		return nil, err
+	}
+	if page.storedID() != id {
+		return nil, util.ErrCorrupt(fmt.Sprintf("page %d holds page %d: it's in the wrong place", id, page.storedID()))
+	}
+	return page, nil
+}
+
+// Publish makes a finished write visible: its pages go into the dirty table
+// and its header becomes the current one. The engine calls it once the
+// write is safely in the log, and only while no reader is active.
+func (p *Pager) Publish(pages []*Page, h Header) {
+	for _, page := range pages {
+		p.dirty[page.ID] = page
+	}
+	p.hdr = h
+}
+
+// Stats returns how many pages were asked for, and how many of those had
+// to be read from the file.
+func (p *Pager) Stats() (gets, fileReads uint64) {
+	return p.gets.Load(), p.fileReads.Load()
+}
+
+// Close closes the file, which also releases the lock.
+func (p *Pager) Close() error {
+	return p.f.Close()
+}
