@@ -3,9 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/edva-code/TrafiK/internal/wal"
 )
 
 var ctx = context.Background()
@@ -57,4 +61,38 @@ func TestCancelledContextRunsNothing(t *testing.T) {
 	if ran {
 		t.Fatal("fn ran with a cancelled context")
 	}
+}
+
+// Step 25: if the log can't be flushed, the process stops with exit code 1.
+// The test runs itself again as a child process, because the child exits.
+func TestSyncErrorExits(t *testing.T) {
+	if dir := os.Getenv("TRAFIK_CHILD_DIR"); dir != "" {
+		syncErrorChild(dir)
+		return
+	}
+	dir := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSyncErrorExits$")
+	cmd.Env = append(os.Environ(), "TRAFIK_CHILD_DIR="+dir)
+	out, err := cmd.CombinedOutput()
+	if e, ok := errors.AsType[*exec.ExitError](err); !ok || e.ExitCode() != 1 {
+		t.Fatalf("child: %v, want exit code 1\n%s", err, out)
+	}
+}
+
+// syncErrorChild makes three writes, then one whose flush fails.
+func syncErrorChild(dir string) {
+	hooks := &wal.Hooks{}
+	db, err := Open(filepath.Join(dir, "test.db"), Options{Hooks: hooks})
+	if err != nil {
+		panic(err)
+	}
+	for i := range 4 {
+		hooks.FailNextSync = i == 3
+		db.Update(ctx, func(tx *Tx) error {
+			p, _ := tx.Writable(1)
+			_, err := p.Insert([]byte{byte('a' + i)})
+			return err
+		})
+	}
+	os.Exit(0) // not reached if the last write stopped the process
 }

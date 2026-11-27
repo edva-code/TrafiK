@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -140,11 +141,15 @@ func (tx *Tx) commit() error {
 	}
 	faultpoint.Hit("tx.before-wal")
 	last, err := tx.db.log.Append(tx.db.nextLSN, images)
+	if errors.Is(err, wal.ErrFatal) {
+		fatal("could not undo a failed log write", err)
+	}
 	if err != nil {
-		return err
+		return err // undone: the log is as it was, so we can carry on
 	}
 	if err := tx.db.log.Sync(); err != nil {
-		return err
+		// We can't tell what reached the disk, so we can't carry on safely.
+		fatal("could not flush the log", err)
 	}
 	tx.db.nextLSN = last + 1
 

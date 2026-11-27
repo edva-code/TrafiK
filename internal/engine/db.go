@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
 	"sync"
 	"sync/atomic"
 
@@ -49,6 +51,14 @@ func Open(path string, o Options) (*DB, error) {
 	db.nextLSN = pager.Header().LastCheckpoint + 1
 	db.ready.Store(true)
 	return db, nil
+}
+
+// fatal stops the program. It's used when the disk fails in a way we can't
+// undo: carrying on could lose or mix up data. Nothing that was confirmed
+// is lost, because the next start repairs the database from the log.
+func fatal(msg string, err error) {
+	slog.Error(msg+"; stopping, restart to recover", "err", err)
+	os.Exit(1)
 }
 
 // Ready reports whether the database has finished starting up.
