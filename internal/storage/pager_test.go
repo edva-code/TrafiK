@@ -189,3 +189,46 @@ func TestPreformat(t *testing.T) {
 		}
 	}
 }
+
+// WriteDirty and WriteHeader put published pages into the file, so a fresh
+// Open sees them.
+func TestWriteDirtyAndHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	p := openPager(t, path, 512)
+
+	page := NewPage(2, TypeBucket, 512)
+	page.Insert([]byte("hello"))
+	page.Seal()
+	h := p.Header()
+	h.PageCount = 3
+	h.LastCheckpoint = 9
+	p.Publish([]*Page{page, {ID: 0, Buf: h.Encode()}}, h)
+	if p.DirtyCount() != 2 {
+		t.Fatalf("dirty count %d, want 2", p.DirtyCount())
+	}
+
+	if err := p.WriteDirty(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.WriteHeader(h); err != nil {
+		t.Fatal(err)
+	}
+	p.ClearDirty()
+	if p.DirtyCount() != 0 {
+		t.Error("dirty table not empty")
+	}
+	p.Close()
+
+	p = openPager(t, path, 0)
+	defer p.Close()
+	if p.Header() != h {
+		t.Errorf("header %+v, want %+v", p.Header(), h)
+	}
+	got, err := p.Get(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := got.Entry(0); string(b) != "hello" {
+		t.Errorf("page 2 holds %q", b)
+	}
+}

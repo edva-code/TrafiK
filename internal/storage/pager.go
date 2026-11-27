@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 
 	"github.com/edva-code/TrafiK/internal/util"
+	"github.com/edva-code/TrafiK/internal/util/faultpoint"
 )
 
 // Pager is the only thing that touches the database file. Everything else
@@ -191,6 +194,43 @@ func (p *Pager) Preformat(base, n uint32, pageType uint8) error {
 
 // Sync flushes everything written to the file onto the disk.
 func (p *Pager) Sync() error { return p.f.Sync() }
+
+// WriteDirty writes every page in the dirty table to the file, in page
+// order. Page 0 is left out: the header is written last, on its own, with
+// WriteHeader. It doesn't flush; call Sync after.
+func (p *Pager) WriteDirty() error {
+	ids := slices.Sorted(maps.Keys(p.dirty))
+	size := int64(p.hdr.PageSize)
+	for i, id := range ids {
+		if i == len(ids)/2 {
+			faultpoint.Hit("ckpt.mid-write")
+		}
+		if id == 0 {
+			continue
+		}
+		if _, err := p.f.WriteAt(p.dirty[id].Buf, int64(id)*size); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// WriteHeader writes h as page 0 and makes it the current header. It
+// doesn't flush; call Sync after.
+func (p *Pager) WriteHeader(h Header) error {
+	if _, err := p.f.WriteAt(h.Encode(), 0); err != nil {
+		return err
+	}
+	p.hdr = h
+	delete(p.dirty, 0) // the file now has the newest page 0
+	return nil
+}
+
+// ClearDirty empties the dirty table, once its pages are safely in the file.
+func (p *Pager) ClearDirty() { clear(p.dirty) }
+
+// DirtyCount is how many pages are waiting in memory to be written.
+func (p *Pager) DirtyCount() int { return len(p.dirty) }
 
 // Stats returns how many pages were asked for, and how many of those had
 // to be read from the file.
