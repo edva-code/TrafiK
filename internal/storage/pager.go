@@ -85,7 +85,7 @@ func create(f *os.File, path string, pageSize uint32) (Header, error) {
 		return Header{}, err
 	}
 	// Also flush the folder, so the new file's name itself survives a crash.
-	return hdr, syncDir(filepath.Dir(path))
+	return hdr, util.SyncDir(filepath.Dir(path))
 }
 
 // readHeader reads and checks the header of an existing database. A file we
@@ -101,15 +101,6 @@ func readHeader(f *os.File, path string, pageSize uint32) (Header, error) {
 		return Header{}, fmt.Errorf("%s uses %d-byte pages, but -page-size %d was given", path, hdr.PageSize, pageSize)
 	}
 	return hdr, nil
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
 }
 
 // Header returns a copy of the current header.

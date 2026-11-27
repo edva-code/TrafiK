@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/edva-code/TrafiK/internal/util"
 	"github.com/edva-code/TrafiK/internal/util/faultpoint"
 )
 
@@ -54,7 +55,7 @@ func Create(path string, pageSize uint32, o Options) (*Log, error) {
 		return nil, err
 	}
 	// Flush the folder too, so the file's name survives a crash.
-	if err := syncDir(filepath.Dir(path)); err != nil {
+	if err := util.SyncDir(filepath.Dir(path)); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -178,12 +179,3 @@ func (l *Log) Size() int64 { return l.end }
 
 // Close closes the file.
 func (l *Log) Close() error { return l.f.Close() }
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
