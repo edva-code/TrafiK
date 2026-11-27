@@ -9,6 +9,7 @@ import (
 	"github.com/edva-code/TrafiK/internal/storage"
 	"github.com/edva-code/TrafiK/internal/util"
 	"github.com/edva-code/TrafiK/internal/util/faultpoint"
+	"github.com/edva-code/TrafiK/internal/wal"
 )
 
 // Tx is a write in progress. It's only valid inside the Update call.
@@ -131,13 +132,27 @@ func (tx *Tx) commit() error {
 		pages = append(pages, &storage.Page{ID: 0, Buf: tx.hdr.Encode()})
 	}
 
-	// Step 25 goes here: write the pages to the log and flush it. Only once
-	// that has worked is the write safe, and may be published.
+	// Write the pages to the log and flush it. Only after that is the write
+	// safe from a crash, so only then may anyone see it.
+	images := make([]wal.Image, len(pages))
+	for i, p := range pages {
+		images[i] = wal.Image{ID: p.ID, Buf: p.Buf}
+	}
+	faultpoint.Hit("tx.before-wal")
+	last, err := tx.db.log.Append(tx.db.nextLSN, images)
+	if err != nil {
+		return err
+	}
+	if err := tx.db.log.Sync(); err != nil {
+		return err
+	}
+	tx.db.nextLSN = last + 1
 
 	tx.db.pager.Publish(pages, tx.hdr)
 	for _, fn := range tx.onCommit {
 		fn()
 	}
+	faultpoint.Hit("tx.after-publish")
 	return nil
 }
 

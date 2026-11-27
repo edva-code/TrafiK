@@ -2,17 +2,20 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 
 	"github.com/edva-code/TrafiK/internal/storage"
+	"github.com/edva-code/TrafiK/internal/wal"
 )
 
 // Options are the settings for opening a database.
 type Options struct {
-	PageSize        uint32 // only used when the database is created; 0 = default
-	CheckpointBytes int64  // log size that triggers a checkpoint (used from step 26)
-	NoSync          bool   // skip flushing to disk; for fast tests only
+	PageSize        uint32     // only used when the database is created; 0 = default
+	CheckpointBytes int64      // log size that triggers a checkpoint (used from step 26)
+	NoSync          bool       // skip flushing to disk; for fast tests only
+	Hooks           *wal.Hooks // make log writes fail; tests only
 }
 
 // DB is an open database.
@@ -21,10 +24,12 @@ type Options struct {
 // holds it alone. The lock is only taken inside View and Update, so nobody
 // can forget to release it.
 type DB struct {
-	mu    sync.RWMutex
-	pager *storage.Pager
-	opts  Options
-	ready atomic.Bool // false while the database is still starting up
+	mu      sync.RWMutex
+	pager   *storage.Pager
+	log     *wal.Log
+	nextLSN uint64 // number for the next log entry
+	opts    Options
+	ready   atomic.Bool // false while the database is still starting up
 }
 
 // Open opens (or creates) the database at path.
@@ -33,9 +38,15 @@ func Open(path string, o Options) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db := &DB{pager: pager, opts: o}
-	// For now there's nothing to recover, so the database is ready at once.
-	// Recovery (step 28) will move this to the end of Recover.
+	// Start with an empty log next to the database. Reading back an old
+	// log after a crash comes later, with recovery.
+	log, err := wal.Create(path+".wal", pager.Header().PageSize, wal.Options{NoSync: o.NoSync, Hooks: o.Hooks})
+	if err != nil {
+		pager.Close()
+		return nil, err
+	}
+	db := &DB{pager: pager, log: log, opts: o}
+	db.nextLSN = pager.Header().LastCheckpoint + 1
 	db.ready.Store(true)
 	return db, nil
 }
@@ -77,7 +88,7 @@ func (db *DB) Close() error {
 	if db.pager == nil {
 		return nil // already closed
 	}
-	err := db.pager.Close()
+	err := errors.Join(db.log.Close(), db.pager.Close())
 	db.pager = nil
 	db.ready.Store(false)
 	return err

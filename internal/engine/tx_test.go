@@ -3,11 +3,13 @@ package engine
 import (
 	"errors"
 	"math"
+	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/edva-code/TrafiK/internal/storage"
 	"github.com/edva-code/TrafiK/internal/util"
+	"github.com/edva-code/TrafiK/internal/wal"
 )
 
 // Step 20: changing a Writable page never changes what readers see.
@@ -213,4 +215,69 @@ func TestPreformatMemory(t *testing.T) {
 	if got := db.pager.Header().PageCount; got != 2+n {
 		t.Errorf("pageCount %d, want %d", got, 2+n)
 	}
+}
+
+// Step 25: a committed write is in the log, as one complete group.
+func TestCommitGoesToLog(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(filepath.Join(dir, "test.db"), Options{NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for range 2 {
+		err := db.Update(ctx, func(tx *Tx) error {
+			p, _ := tx.Writable(1)
+			_, err := p.Insert([]byte("hello"))
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var ids []uint32
+	res, err := wal.Replay(filepath.Join(dir, "test.db.wal"), storage.DefaultPageSize, 0, func(id uint32, b []byte) error {
+		ids = append(ids, id)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two writes, each one image of page 1 and then the commit: LSNs 1–4.
+	if res.Replayed != 2 || res.LastLSN != 4 || len(ids) != 2 || ids[0] != 1 {
+		t.Errorf("log holds %+v, pages %v", res, ids)
+	}
+}
+
+// Step 25: if the log write fails, the write fails and nothing changes.
+func TestFailedLogWrite(t *testing.T) {
+	hooks := &wal.Hooks{}
+	db, err := Open(filepath.Join(t.TempDir(), "test.db"), Options{NoSync: true, Hooks: hooks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	insert := func() error {
+		return db.Update(ctx, func(tx *Tx) error {
+			p, _ := tx.Writable(1)
+			_, err := p.Insert([]byte("hello"))
+			return err
+		})
+	}
+	hooks.FailNextWrite = true
+	if err := insert(); err == nil {
+		t.Fatal("the write worked even though the log failed")
+	}
+	if err := insert(); err != nil {
+		t.Fatalf("the next write failed too: %v", err)
+	}
+	db.View(ctx, func(v *View) error {
+		if p, _ := v.Get(1); p.SlotCount() != 1 {
+			t.Errorf("page 1 has %d entries, want 1", p.SlotCount())
+		}
+		return nil
+	})
 }
