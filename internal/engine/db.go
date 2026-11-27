@@ -5,10 +5,13 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 
 	"github.com/edva-code/TrafiK/internal/storage"
+	"github.com/edva-code/TrafiK/internal/util"
+	"github.com/edva-code/TrafiK/internal/util/faultpoint"
 	"github.com/edva-code/TrafiK/internal/wal"
 )
 
@@ -27,6 +30,7 @@ type Options struct {
 // can forget to release it.
 type DB struct {
 	mu      sync.RWMutex
+	path    string
 	pager   *storage.Pager
 	log     *wal.Log
 	nextLSN uint64 // number for the next log entry
@@ -50,8 +54,19 @@ func Open(path string, o Options) (*DB, error) {
 	if o.CheckpointBytes == 0 {
 		o.CheckpointBytes = DefaultCheckpointBytes
 	}
-	db := &DB{pager: pager, log: log, opts: o}
+	db := &DB{path: path, pager: pager, log: log, opts: o}
 	db.nextLSN = pager.Header().LastCheckpoint + 1
+
+	// Mark the database as in use. Only Close sets the flag back, so if
+	// we find it unset at the next start, we know we crashed.
+	h := pager.Header()
+	h.CleanShutdown = false
+	if err := pager.WriteHeader(h); err != nil {
+		db.Close()
+		return nil, err
+	}
+	db.syncFile()
+
 	db.ready.Store(true)
 	return db, nil
 }
@@ -107,10 +122,33 @@ func (db *DB) Close() error {
 	if db.pager == nil {
 		return nil // already closed
 	}
-	err := errors.Join(db.log.Close(), db.pager.Close())
+	err := db.shutdown()
+	err = errors.Join(err, db.pager.Close()) // also releases the file lock
 	db.pager = nil
 	db.ready.Store(false)
 	return err
+}
+
+// shutdown leaves the database as a single, complete file: everything is
+// written into it, it's marked as cleanly closed, and the log is deleted.
+func (db *DB) shutdown() error {
+	db.checkpoint()
+	faultpoint.Hit("close.before-clean-flag")
+
+	h := db.pager.Header()
+	h.CleanShutdown = true
+	if err := db.pager.WriteHeader(h); err != nil {
+		return err
+	}
+	db.syncFile()
+
+	if err := db.log.Close(); err != nil {
+		return err
+	}
+	if err := os.Remove(db.path + ".wal"); err != nil {
+		return err
+	}
+	return util.SyncDir(filepath.Dir(db.path))
 }
 
 // View is a read in progress. It's only valid inside the View call.
