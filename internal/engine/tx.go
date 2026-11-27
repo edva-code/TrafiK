@@ -97,11 +97,7 @@ func (tx *Tx) PreformatRun(n uint32, pageType uint8) (uint32, error) {
 	if err := tx.db.pager.Preformat(base, n, pageType); err != nil {
 		return 0, err
 	}
-	if !tx.db.opts.NoSync {
-		if err := tx.db.pager.Sync(); err != nil {
-			return 0, err
-		}
-	}
+	tx.db.syncFile()
 	faultpoint.Hit("create.after-preformat")
 
 	tx.hdr.PageCount += n

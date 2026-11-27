@@ -15,7 +15,7 @@ import (
 // Options are the settings for opening a database.
 type Options struct {
 	PageSize        uint32     // only used when the database is created; 0 = default
-	CheckpointBytes int64      // log size that triggers a checkpoint (used from step 26)
+	CheckpointBytes int64      // log size that triggers a checkpoint; 0 = default
 	NoSync          bool       // skip flushing to disk; for fast tests only
 	Hooks           *wal.Hooks // make log writes fail; tests only
 }
@@ -46,6 +46,9 @@ func Open(path string, o Options) (*DB, error) {
 	if err != nil {
 		pager.Close()
 		return nil, err
+	}
+	if o.CheckpointBytes == 0 {
+		o.CheckpointBytes = DefaultCheckpointBytes
 	}
 	db := &DB{pager: pager, log: log, opts: o}
 	db.nextLSN = pager.Header().LastCheckpoint + 1
@@ -88,7 +91,13 @@ func (db *DB) Update(ctx context.Context, fn func(tx *Tx) error) error {
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.commit()
+	if err := tx.commit(); err != nil {
+		return err
+	}
+	if db.log.Size() >= db.opts.CheckpointBytes {
+		db.checkpoint()
+	}
+	return nil
 }
 
 // Close closes the database. Waits for running reads and writes to finish.
