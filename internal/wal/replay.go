@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/edva-code/TrafiK/internal/util"
+	"github.com/edva-code/TrafiK/internal/util/faultpoint"
 )
 
 // Result says what Replay found, counted in groups.
@@ -95,6 +96,9 @@ func Replay(path string, pageSize uint32, lastCheckpoint uint64,
 				}
 			}
 			res.Replayed++
+			if res.Replayed == 1 {
+				faultpoint.Hit("recovery.mid-replay")
+			}
 		}
 		res.LastLSN = h.lsn
 		group = nil

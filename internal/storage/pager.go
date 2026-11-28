@@ -226,6 +226,28 @@ func (p *Pager) WriteHeader(h Header) error {
 	return nil
 }
 
+// WritePage writes one page image straight into the file. Recovery uses it
+// to copy pages from the log back into the database.
+func (p *Pager) WritePage(id uint32, buf []byte) error {
+	_, err := p.f.WriteAt(buf, int64(id)*int64(p.hdr.PageSize))
+	return err
+}
+
+// ReloadHeader reads page 0 from the file again and checks it. Needed after
+// recovery, which may have written a newer page 0.
+func (p *Pager) ReloadHeader() error {
+	buf := make([]byte, HeaderSize)
+	if _, err := p.f.ReadAt(buf, 0); err != nil {
+		return err
+	}
+	h, err := DecodeHeader(buf)
+	if err != nil {
+		return util.ErrCorrupt("page 0: " + err.Error())
+	}
+	p.hdr = h
+	return nil
+}
+
 // ClearDirty empties the dirty table, once its pages are safely in the file.
 func (p *Pager) ClearDirty() { clear(p.dirty) }
 

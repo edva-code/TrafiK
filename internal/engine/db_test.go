@@ -90,6 +90,16 @@ func TestSyncErrorExits(t *testing.T) {
 	if e, ok := errors.AsType[*exec.ExitError](err); !ok || e.ExitCode() != 1 {
 		t.Fatalf("child: %v, want exit code 1\n%s", err, out)
 	}
+
+	// The three writes that were confirmed are all there after a restart.
+	db, err := openReady(filepath.Join(dir, "test.db"), Options{NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i, want := range []string{"a", "b", "c"} {
+		checkEntry(t, db, i, want)
+	}
 }
 
 // syncErrorChild makes three writes, then one whose flush fails.

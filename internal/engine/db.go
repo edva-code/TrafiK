@@ -51,13 +51,20 @@ func Open(path string, o Options) (*DB, error) {
 	return &DB{path: path, pager: pager, opts: o}, nil
 }
 
-// Recover gets the database ready: it starts a fresh log and marks the
+// Recover gets the database ready. If the last run crashed, it first
+// repairs the file from the log. Then it starts a fresh log and marks the
 // database as in use. Until it's done, reads and writes are refused.
 func (db *DB) Recover(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	h := db.pager.Header()
+	if !h.CleanShutdown {
+		if err := db.replay(); err != nil {
+			return err
+		}
+		h = db.pager.Header()
+	}
 
 	// After a clean close there's normally no log; if one was left behind
 	// anyway, everything in it is already in the file. Create replaces it.
