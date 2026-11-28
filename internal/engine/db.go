@@ -38,37 +38,47 @@ type DB struct {
 	ready   atomic.Bool // false while the database is still starting up
 }
 
-// Open opens (or creates) the database at path.
+// Open opens (or creates) the database at path. It only locks the file and
+// checks its header: call Recover next to make it ready to use.
 func Open(path string, o Options) (*DB, error) {
 	pager, err := storage.Open(path, o.PageSize)
 	if err != nil {
 		return nil, err
 	}
-	// Start with an empty log next to the database. Reading back an old
-	// log after a crash comes later, with recovery.
-	log, err := wal.Create(path+".wal", pager.Header().PageSize, wal.Options{NoSync: o.NoSync, Hooks: o.Hooks})
-	if err != nil {
-		pager.Close()
-		return nil, err
-	}
 	if o.CheckpointBytes == 0 {
 		o.CheckpointBytes = DefaultCheckpointBytes
 	}
-	db := &DB{path: path, pager: pager, log: log, opts: o}
-	db.nextLSN = pager.Header().LastCheckpoint + 1
+	return &DB{path: path, pager: pager, opts: o}, nil
+}
+
+// Recover gets the database ready: it starts a fresh log and marks the
+// database as in use. Until it's done, reads and writes are refused.
+func (db *DB) Recover(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h := db.pager.Header()
+
+	// After a clean close there's normally no log; if one was left behind
+	// anyway, everything in it is already in the file. Create replaces it.
+	faultpoint.Hit("open.before-wal-create")
+	log, err := wal.Create(db.path+".wal", h.PageSize, wal.Options{NoSync: db.opts.NoSync, Hooks: db.opts.Hooks})
+	if err != nil {
+		return err
+	}
+	db.log = log
 
 	// Mark the database as in use. Only Close sets the flag back, so if
 	// we find it unset at the next start, we know we crashed.
-	h := pager.Header()
 	h.CleanShutdown = false
-	if err := pager.WriteHeader(h); err != nil {
-		db.Close()
-		return nil, err
+	if err := db.pager.WriteHeader(h); err != nil {
+		return err
 	}
 	db.syncFile()
 
+	db.nextLSN = h.LastCheckpoint + 1
 	db.ready.Store(true)
-	return db, nil
+	return nil
 }
 
 // fatal stops the program. It's used when the disk fails in a way we can't
@@ -82,9 +92,20 @@ func fatal(msg string, err error) {
 // Ready reports whether the database has finished starting up.
 func (db *DB) Ready() bool { return db.ready.Load() }
 
+// check says whether a request may start.
+func (db *DB) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !db.Ready() {
+		return util.ErrRecovering()
+	}
+	return nil
+}
+
 // View runs fn as a read. Other reads may run at the same time; writes wait.
 func (db *DB) View(ctx context.Context, fn func(v *View) error) error {
-	if err := ctx.Err(); err != nil {
+	if err := db.check(ctx); err != nil {
 		return err
 	}
 	db.mu.RLock()
@@ -96,7 +117,7 @@ func (db *DB) View(ctx context.Context, fn func(v *View) error) error {
 // its changes are committed; if it returns an error (or panics) they are
 // thrown away and the database is exactly as before.
 func (db *DB) Update(ctx context.Context, fn func(tx *Tx) error) error {
-	if err := ctx.Err(); err != nil {
+	if err := db.check(ctx); err != nil {
 		return err
 	}
 	db.mu.Lock()
@@ -122,7 +143,10 @@ func (db *DB) Close() error {
 	if db.pager == nil {
 		return nil // already closed
 	}
-	err := db.shutdown()
+	var err error
+	if db.log != nil { // nothing to shut down if Recover never ran
+		err = db.shutdown()
+	}
 	err = errors.Join(err, db.pager.Close()) // also releases the file lock
 	db.pager = nil
 	db.ready.Store(false)

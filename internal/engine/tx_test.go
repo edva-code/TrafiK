@@ -220,7 +220,7 @@ func TestPreformatMemory(t *testing.T) {
 // Step 25: a committed write is in the log, as one complete group.
 func TestCommitGoesToLog(t *testing.T) {
 	dir := t.TempDir()
-	db, err := Open(filepath.Join(dir, "test.db"), Options{NoSync: true})
+	db, err := openReady(filepath.Join(dir, "test.db"), Options{NoSync: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestCommitGoesToLog(t *testing.T) {
 // Step 25: if the log write fails, the write fails and nothing changes.
 func TestFailedLogWrite(t *testing.T) {
 	hooks := &wal.Hooks{}
-	db, err := Open(filepath.Join(t.TempDir(), "test.db"), Options{NoSync: true, Hooks: hooks})
+	db, err := openReady(filepath.Join(t.TempDir(), "test.db"), Options{NoSync: true, Hooks: hooks})
 	if err != nil {
 		t.Fatal(err)
 	}

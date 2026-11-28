@@ -13,7 +13,7 @@ import (
 func TestCloseLeavesOneFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	db, err := Open(path, Options{NoSync: true})
+	db, err := openReady(path, Options{NoSync: true})
 	if err != nil {
 		t.Fatal(err)
 	}

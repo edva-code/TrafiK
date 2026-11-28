@@ -14,9 +14,22 @@ import (
 
 var ctx = context.Background()
 
+// openReady opens the database and recovers it, ready to use.
+func openReady(path string, o Options) (*DB, error) {
+	db, err := Open(path, o)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Recover(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
 func openTest(t *testing.T, pageSize uint32) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "test.db"), Options{PageSize: pageSize, NoSync: true})
+	db, err := openReady(filepath.Join(t.TempDir(), "test.db"), Options{PageSize: pageSize, NoSync: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +95,7 @@ func TestSyncErrorExits(t *testing.T) {
 // syncErrorChild makes three writes, then one whose flush fails.
 func syncErrorChild(dir string) {
 	hooks := &wal.Hooks{}
-	db, err := Open(filepath.Join(dir, "test.db"), Options{Hooks: hooks})
+	db, err := openReady(filepath.Join(dir, "test.db"), Options{Hooks: hooks})
 	if err != nil {
 		panic(err)
 	}

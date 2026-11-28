@@ -29,7 +29,7 @@ func insert(t *testing.T, db *DB, b []byte) {
 // log and the dirty table never grow past the limit plus one write.
 func TestCheckpointKeepsLogSmall(t *testing.T) {
 	dir := t.TempDir()
-	db, err := Open(filepath.Join(dir, "test.db"), Options{NoSync: true, CheckpointBytes: 8 << 10})
+	db, err := openReady(filepath.Join(dir, "test.db"), Options{NoSync: true, CheckpointBytes: 8 << 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestCheckpointKeepsLogSmall(t *testing.T) {
 // After a checkpoint the file holds every page, and the log only its header.
 func TestCheckpointWritesFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
-	db, err := Open(path, Options{NoSync: true})
+	db, err := openReady(path, Options{NoSync: true})
 	if err != nil {
 		t.Fatal(err)
 	}
