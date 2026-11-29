@@ -41,9 +41,9 @@ func TestCloseLeavesOneFile(t *testing.T) {
 	if !p.Header().CleanShutdown {
 		t.Error("not marked as cleanly closed")
 	}
-	page, _ := p.Get(1)
+	page, _ := p.Get(2)
 	if b, _ := page.Entry(0); string(b) != "kept" {
-		t.Errorf("page 1 holds %q", b)
+		t.Errorf("page 2 holds %q", b)
 	}
 }
 

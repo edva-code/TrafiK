@@ -112,7 +112,7 @@ func syncErrorChild(dir string) {
 	for i := range 4 {
 		hooks.FailNextSync = i == 3
 		db.Update(ctx, func(tx *Tx) error {
-			p, _ := tx.Writable(1)
+			p, _ := scratchPage(tx)
 			_, err := p.Insert([]byte{byte('a' + i)})
 			return err
 		})

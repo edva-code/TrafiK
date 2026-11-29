@@ -9,11 +9,20 @@ import (
 	"github.com/edva-code/TrafiK/internal/wal"
 )
 
-// insert adds one small entry to page 1, in its own write.
+// scratchPage returns page 2, where tests put their data, adding it the
+// first time. (Page 1 is the catalog, so it can't hold test bytes.)
+func scratchPage(tx *Tx) (*storage.Page, error) {
+	if tx.hdr.PageCount == 2 {
+		return tx.Alloc(storage.TypeBucket)
+	}
+	return tx.Writable(2)
+}
+
+// insert adds one small entry to the scratch page, in its own write.
 func insert(t *testing.T, db *DB, b []byte) {
 	t.Helper()
 	err := db.Update(ctx, func(tx *Tx) error {
-		p, err := tx.Writable(1)
+		p, err := scratchPage(tx)
 		if err != nil {
 			return err
 		}
@@ -43,7 +52,7 @@ func TestCheckpointKeepsLogSmall(t *testing.T) {
 		if info.Size() == wal.HeaderSize {
 			checkpoints++
 		}
-		// One write is page 1 plus a commit: about 4 KiB.
+		// One write is a page plus a commit: about 4 KiB.
 		if info.Size() > 8<<10+5<<10 {
 			t.Fatalf("log is %d bytes", info.Size())
 		}
@@ -85,17 +94,17 @@ func TestCheckpointWritesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if p.Header().PageCount != 3 {
-		t.Errorf("pageCount %d, want 3", p.Header().PageCount)
+	if p.Header().PageCount != 4 {
+		t.Errorf("pageCount %d, want 4", p.Header().PageCount)
 	}
-	page, err := p.Get(1)
+	page, err := p.Get(2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := page.Entry(0); string(b) != "saved" {
-		t.Errorf("page 1 holds %q", b)
+		t.Errorf("page 2 holds %q", b)
 	}
-	if _, err := p.Get(2); err != nil {
+	if _, err := p.Get(3); err != nil {
 		t.Errorf("new page: %v", err)
 	}
 }

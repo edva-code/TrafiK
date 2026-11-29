@@ -63,16 +63,16 @@ func TestStaleLogIgnoredAfterCleanClose(t *testing.T) {
 	}
 }
 
-// checkEntry checks that entry i of page 1 holds want.
+// checkEntry checks that entry i of the scratch page holds want.
 func checkEntry(t *testing.T, db *DB, i int, want string) {
 	t.Helper()
 	db.View(ctx, func(v *View) error {
-		p, err := v.Get(1)
+		p, err := v.Get(2)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if b, _ := p.Entry(i); string(b) != want {
-			t.Errorf("entry %d of page 1 is %q, want %q", i, b, want)
+			t.Errorf("entry %d of page 2 is %q, want %q", i, b, want)
 		}
 		return nil
 	})
@@ -118,7 +118,7 @@ func TestRecoverAfterCrash(t *testing.T) {
 	}
 	checkEntry(t, db, 0, "one")
 	checkEntry(t, db, 1, "two")
-	if h := db.pager.Header(); h.PageCount != 3 || h.LastCheckpoint != 7 || db.nextLSN != 8 {
+	if h := db.pager.Header(); h.PageCount != 4 || h.LastCheckpoint != 8 || db.nextLSN != 9 {
 		t.Errorf("after recovery: pageCount %d, lastCheckpoint %d, next LSN %d", h.PageCount, h.LastCheckpoint, db.nextLSN)
 	}
 }
