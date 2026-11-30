@@ -18,6 +18,13 @@ func (db *DB) CreateCollection(ctx context.Context, name, primaryField string, b
 	return c, err
 }
 
+// DropCollection removes a collection.
+func (db *DB) DropCollection(ctx context.Context, name string) error {
+	return db.Update(ctx, func(tx *Tx) error {
+		return db.catalog.Drop(tx, name)
+	})
+}
+
 // ListCollections returns every collection, sorted by name.
 func (db *DB) ListCollections(ctx context.Context) ([]catalog.Collection, error) {
 	var list []catalog.Collection

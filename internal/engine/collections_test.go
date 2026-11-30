@@ -58,3 +58,29 @@ func TestCollectionsSurviveReopen(t *testing.T) {
 		return nil
 	})
 }
+
+func TestDropCollection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := openReady(path, Options{NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.CreateCollection(ctx, "people", "", 1)
+	db.CreateCollection(ctx, "cars", "", 1)
+	if err := db.DropCollection(ctx, "people"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DropCollection(ctx, "people"); err == nil {
+		t.Error("dropped people twice")
+	}
+	db.Close()
+
+	db, err = openReady(path, Options{NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if list, _ := db.ListCollections(ctx); len(list) != 1 || list[0].Name != "cars" {
+		t.Errorf("after reopen: %+v", list)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/edva-code/TrafiK/internal/storage"
 	"github.com/edva-code/TrafiK/internal/util"
 )
 
@@ -102,6 +103,19 @@ func decodeIndex(b []byte) (indexRecord, error) {
 		entryBytes:  binary.LittleEndian.Uint64(b[offEntryBytes:]),
 		primary:     b[275] == 1,
 	}, nil
+}
+
+// findRecord finds the live record of the given type and collection on a
+// catalog page. On a writable page, the returned bytes can be changed in
+// place to update the record.
+func findRecord(p *storage.Page, typ uint8, collID uint16) (slot int, rec []byte, err error) {
+	for i := range int(p.SlotCount()) {
+		b, live := p.Entry(i)
+		if live && len(b) >= 3 && b[0] == typ && binary.LittleEndian.Uint16(b[1:]) == collID {
+			return i, b, nil
+		}
+	}
+	return 0, nil, util.ErrCorrupt(fmt.Sprintf("catalog page %d has no record for collection %d", p.ID, collID))
 }
 
 // putName writes s into dst, padded with zeros. A name that doesn't fit is
