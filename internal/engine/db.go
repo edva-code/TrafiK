@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/edva-code/TrafiK/internal/catalog"
 	"github.com/edva-code/TrafiK/internal/storage"
 	"github.com/edva-code/TrafiK/internal/util"
 	"github.com/edva-code/TrafiK/internal/util/faultpoint"
@@ -33,7 +34,8 @@ type DB struct {
 	path    string
 	pager   *storage.Pager
 	log     *wal.Log
-	nextLSN uint64 // number for the next log entry
+	catalog *catalog.Catalog // the collections; changes only when a write commits
+	nextLSN uint64           // number for the next log entry
 	opts    Options
 	ready   atomic.Bool // false while the database is still starting up
 }
@@ -82,6 +84,12 @@ func (db *DB) Recover(ctx context.Context) error {
 		return err
 	}
 	db.syncFile()
+
+	cat, err := catalog.Load(&View{db: db}, h.CatalogRoot)
+	if err != nil {
+		return err
+	}
+	db.catalog = cat
 
 	db.nextLSN = h.LastCheckpoint + 1
 	db.ready.Store(true)
