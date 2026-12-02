@@ -6,6 +6,9 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/edva-code/TrafiK/internal/codec"
+	"github.com/edva-code/TrafiK/internal/index"
+	"github.com/edva-code/TrafiK/internal/storage/storagetest"
 	"github.com/edva-code/TrafiK/internal/util"
 )
 
@@ -150,5 +153,47 @@ func TestBigCollectionMemory(t *testing.T) {
 	}
 	if c.BucketCount != 262144 {
 		t.Errorf("created %+v", c)
+	}
+}
+
+// T-CAT-02: two collections with the same keys and field names don't mix,
+// and reading all of A touches only A's pages.
+func TestCollectionsStayApart(t *testing.T) {
+	db := openTest(t, 0)
+	a, _ := db.CreateCollection(ctx, "a", "", 8)
+	b, _ := db.CreateCollection(ctx, "b", "", 8)
+	for i := range 50 {
+		db.Insert(ctx, "a", record(t, fmt.Sprintf(`{"id":%d,"from":"a"}`, i)))
+		db.Insert(ctx, "b", record(t, fmt.Sprintf(`{"id":%d,"from":"b"}`, i)))
+	}
+	if got, _ := db.Get(ctx, "a", "7"); string(got) != `{"id":7,"from":"a"}` {
+		t.Errorf("a/7 = %q", got)
+	}
+
+	var tr *storagetest.Tracer
+	seen := 0
+	err := db.View(ctx, func(v *View) error {
+		tr = &storagetest.Tracer{Src: v}
+		return index.ScanAll(tr, buckets(a), func(e codec.Entry) error {
+			seen++
+			if string(e.Payload) != fmt.Sprintf(`{"id":%s,"from":"a"}`, e.Key) {
+				t.Errorf("scan of a gave %q", e.Payload)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != 50 {
+		t.Errorf("scan of a gave %d records, want 50", seen)
+	}
+	// 50 small records in 8 buckets need no overflow pages, so every page
+	// read must be one of a's bucket pages.
+	for _, id := range tr.Reads {
+		if id < a.BucketBase || id >= a.BucketBase+a.BucketCount {
+			t.Errorf("reading a touched page %d (a has %d-%d, b starts at %d)",
+				id, a.BucketBase, a.BucketBase+a.BucketCount-1, b.BucketBase)
+		}
 	}
 }

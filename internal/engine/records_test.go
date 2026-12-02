@@ -2,9 +2,13 @@ package engine
 
 import (
 	"errors"
+	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/edva-code/TrafiK/internal/codec"
+	"github.com/edva-code/TrafiK/internal/index"
+	"github.com/edva-code/TrafiK/internal/storage/storagetest"
 	"github.com/edva-code/TrafiK/internal/util"
 )
 
@@ -130,5 +134,101 @@ func TestReplaceAndDelete(t *testing.T) {
 	}
 	if n, _ := counts(t, db, "people"); n != 1 {
 		t.Errorf("failed writes changed the count to %d", n)
+	}
+}
+
+// Records read back the same after a clean close, and after a crash.
+func TestRecordsSurviveReopenAndCrash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := openReady(path, Options{NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.CreateCollection(ctx, "people", "", 0)
+	db.Insert(ctx, "people", record(t, example))
+	db.Close()
+
+	db, err = openReady(path, Options{NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Get(ctx, "people", "42"); err != nil || string(got) != example {
+		t.Errorf("after reopen: %q, %v", got, err)
+	}
+	db.Insert(ctx, "people", record(t, `{"id":"43"}`))
+	db.Delete(ctx, "people", "42")
+	crash(db)
+
+	db, err = openReady(path, Options{NoSync: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if got, err := db.Get(ctx, "people", "43"); err != nil || string(got) != `{"id":"43"}` {
+		t.Errorf("after crash: %q, %v", got, err)
+	}
+	if _, err := db.Get(ctx, "people", "42"); code(err) != "NO_RECORD" {
+		t.Errorf("deleted record came back after crash: %v", err)
+	}
+	if n, b := counts(t, db, "people"); n != 1 || b != 10+2+11 {
+		t.Errorf("counters after crash: %d records, %d bytes; want 1, 23", n, b)
+	}
+}
+
+// fillPeople puts count records into a new collection, 1,000 per write.
+func fillPeople(t *testing.T, db *DB, name string, count int, bucketCount uint32) {
+	t.Helper()
+	if _, err := db.CreateCollection(ctx, name, "", bucketCount); err != nil {
+		t.Fatal(err)
+	}
+	for start := 0; start < count; start += 1000 {
+		err := db.Update(ctx, func(tx *Tx) error {
+			for i := start; i < min(start+1000, count); i++ {
+				rec, err := codec.Intake(fmt.Appendf(nil, `{"id":"k%d","v":%d}`, i, i))
+				if err != nil {
+					return err
+				}
+				if err := tx.Insert(name, rec); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// T-IDX-03: a lookup reads the same number of pages with 1,000 records as
+// with 100,000, when the bucket count grows with the data so chains stay
+// one page long.
+func TestLookupCostDoesNotGrow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("inserts 100,000 records")
+	}
+	db := openTest(t, 0)
+	fillPeople(t, db, "small", 1000, 64)
+	fillPeople(t, db, "large", 100000, 4096)
+
+	reads := func(name, key string) int {
+		var n int
+		db.View(ctx, func(v *View) error {
+			c, _ := v.Collection(name)
+			tr := &storagetest.Tracer{Src: v}
+			if _, ok, err := index.Find(tr, buckets(c), key); !ok || err != nil {
+				t.Errorf("%s/%s: found %v, %v", name, key, ok, err)
+			}
+			n = len(tr.Reads)
+			return nil
+		})
+		return n
+	}
+	for i := 0; i < 1000; i += 37 {
+		small := reads("small", fmt.Sprint("k", i))
+		large := reads("large", fmt.Sprint("k", i*100))
+		if small != 1 || large != 1 {
+			t.Errorf("lookup read %d pages at 1k records and %d at 100k; want 1 and 1", small, large)
+		}
 	}
 }
