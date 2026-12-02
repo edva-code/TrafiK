@@ -90,3 +90,29 @@ func Find(src storage.PageSource, b Buckets, key string) ([]byte, bool, error) {
 	})
 	return payload, found, err
 }
+
+// ScanBucket calls fn for every record in one bucket, in chain order and
+// then slot order. It stops at the first error fn returns, and returns it.
+func ScanBucket(src storage.PageSource, b Buckets, bucket uint32, fn func(e codec.Entry) error) error {
+	return chain(src, b.Base+bucket, func(p *storage.Page) (bool, error) {
+		err := p.Iterate(func(_ int, raw []byte) error {
+			e, err := codec.DecodeEntry(raw)
+			if err != nil {
+				return err
+			}
+			return fn(e)
+		})
+		return false, err
+	})
+}
+
+// ScanAll calls fn for every record in the collection, bucket by bucket.
+// This is the "full scan" a query falls back to when it can't use the key.
+func ScanAll(src storage.PageSource, b Buckets, fn func(e codec.Entry) error) error {
+	for bucket := range b.Count {
+		if err := ScanBucket(src, b, bucket, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
