@@ -187,3 +187,32 @@ func TestCompaction(t *testing.T) {
 		t.Error("a freshly compacted page doesn't need compaction")
 	}
 }
+
+// A full page with deleted entries has room again once it's compacted.
+func TestFitsAfterCompact(t *testing.T) {
+	p := NewPage(1, TypeBucket, 512)
+	for range 7 {
+		p.Insert(make([]byte, 60)) // 7 * (60+5) = 455 of the 491 bytes
+	}
+	if p.Fits(60) || !p.FitsAfterCompact(30) {
+		t.Fatal("a full page with nothing deleted: wrong answer")
+	}
+	if p.FitsAfterCompact(60) {
+		t.Error("nothing is deleted, so compaction can't make room for 60 bytes")
+	}
+
+	p.Delete(2)
+	if p.Fits(60) {
+		t.Error("deleting alone doesn't free any room")
+	}
+	if !p.FitsAfterCompact(60) {
+		t.Error("after compaction there is room for 60 bytes")
+	}
+	if p.FitsAfterCompact(61 + 36) {
+		t.Error("only 60+5+36 bytes come free")
+	}
+	p.Compact()
+	if !p.Fits(60) || p.Fits(61+36) {
+		t.Error("FitsAfterCompact did not match the compacted page")
+	}
+}

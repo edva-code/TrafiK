@@ -45,6 +45,15 @@ func (p *Page) Fits(n int) bool {
 	return n+SlotSize <= p.Free()
 }
 
+// FitsAfterCompact says whether an entry of n bytes would fit once Compact
+// has cleared out the deleted entries. When Fits is false but this is
+// true, compact the page first and then insert.
+func (p *Page) FitsAfterCompact(n int) bool {
+	live := int(p.SlotCount()) - int(p.TombstoneCount())
+	free := len(p.Buf) - slotAt(live) - p.LiveBytes()
+	return n+SlotSize <= free
+}
+
 // Insert adds an entry and returns its slot number. Check Fits first; this
 // returns an error if it doesn't fit.
 func (p *Page) Insert(entry []byte) (int, error) {
