@@ -3,6 +3,7 @@ package index_test
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/edva-code/TrafiK/internal/codec"
@@ -155,5 +156,70 @@ func TestEmptyPagesInTheChain(t *testing.T) {
 		if _, ok, _ := find(t, db, b, k); !ok {
 			t.Errorf("%s can't be found any more", k)
 		}
+	}
+}
+
+// deleteWhere deletes, in one write, every record of a single-bucket
+// collection for which gone(its "n" field) is true.
+func deleteWhere(t *testing.T, db *engine.DB, b index.Buckets, gone func(n int) bool) (int, int) {
+	t.Helper()
+	var count, size int
+	err := db.Update(ctx, func(tx *engine.Tx) error {
+		var err error
+		count, size, err = index.DeleteMatching(tx, b, 0, func(payload []byte) (bool, error) {
+			f, err := codec.Fields(payload, map[string]bool{"n": true})
+			if err != nil {
+				return false, err
+			}
+			n, _ := strconv.Atoi(f["n"])
+			return gone(n), nil
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return count, size
+}
+
+// Deleting many records at once, across a chain of pages.
+func TestDeleteMatching(t *testing.T) {
+	db, b := setup(t, 512, 1)
+	oddBytes := 0
+	for i := range 60 {
+		payload := fmt.Sprintf(`{"n":%d,"pad":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}`, i)
+		n, err := insert(db, b, fmt.Sprint("key-", i), payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 1 {
+			oddBytes += n
+		}
+	}
+	_, before := scanAll(t, db, b)
+
+	count, size := deleteWhere(t, db, b, func(n int) bool { return n%2 == 1 })
+	if count != 30 {
+		t.Errorf("deleted %d, want 30", count)
+	}
+	if size != oddBytes {
+		t.Errorf("deleted %d bytes, want %d", size, oddBytes)
+	}
+	keys, _ := scanAll(t, db, b)
+	if len(keys) != 30 {
+		t.Errorf("%d records left, want 30", len(keys))
+	}
+	for i := 0; i < 60; i += 2 {
+		if _, ok, _ := find(t, db, b, fmt.Sprint("key-", i)); !ok {
+			t.Errorf("key-%d is gone", i)
+		}
+	}
+
+	// Deleting the rest empties every overflow page, so they all leave the
+	// chain; only the bucket page is left.
+	count, _ = deleteWhere(t, db, b, func(int) bool { return true })
+	keys, after := scanAll(t, db, b)
+	if count != 30 || len(keys) != 0 || !slices.Equal(after, before[:1]) {
+		t.Errorf("deleted %d, left %d records on pages %v", count, len(keys), after)
 	}
 }
