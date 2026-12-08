@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
+	"github.com/edva-code/TrafiK/internal/codec"
 	"github.com/edva-code/TrafiK/internal/query"
 )
 
@@ -116,5 +118,72 @@ func TestQueryStopsWhenCancelled(t *testing.T) {
 	})
 	if _, err := db.Query(cancelled, "people", query.NewSelector(nil), 0, 10); err == nil {
 		t.Error("a query with a cancelled context ran")
+	}
+}
+
+// deleteWhere parses q and deletes what it matches.
+func deleteWhere(t *testing.T, db *DB, name, q string) int {
+	t.Helper()
+	n, err := query.Parse(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := db.DeleteWhere(ctx, name, query.NewSelector(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deleted
+}
+
+// A delete matching 500 records spread over many pages removes exactly
+// those, and the counters follow.
+func TestDeleteWhere(t *testing.T) {
+	db := openTest(t, 0)
+	db.CreateCollection(ctx, "people", "", 16)
+	err := db.Update(ctx, func(tx *Tx) error {
+		for i := range 2000 {
+			body := fmt.Sprintf(`{"id":%d,"group":%d,"pad":"xxxxxxxxxxxxxxxxxxxxxxxx"}`, i, i%4)
+			if err := tx.Insert("people", record(t, body)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := deleteWhere(t, db, "people", "group=1"); n != 500 {
+		t.Errorf("deleted %d, want 500", n)
+	}
+	if res, _ := run(t, db, "people", "group=1", 0, 10); res.Total != 0 {
+		t.Errorf("%d matches left", res.Total)
+	}
+	all, _ := run(t, db, "people", "", 0, MaxLimit)
+	if all.Total != 1500 {
+		t.Errorf("%d records left, want 1500", all.Total)
+	}
+	for i := range 2000 {
+		_, err := db.Get(ctx, "people", fmt.Sprint(i))
+		if gone := i%4 == 1; gone != (code(err) == "NO_RECORD") {
+			t.Fatalf("record %d: %v", i, err)
+		}
+	}
+
+	// The counters match what's really there.
+	bytes := 0
+	for _, r := range all.Records {
+		key, _ := codec.PrimaryKey(record(t, string(r)), "id")
+		bytes += 10 + len(key) + len(r)
+	}
+	if n, b := counts(t, db, "people"); n != 1500 || b != uint64(bytes) {
+		t.Errorf("counters %d records, %d bytes; want 1500, %d", n, b, bytes)
+	}
+
+	if n := deleteWhere(t, db, "people", "id=0|id=4|id=1"); n != 2 {
+		t.Errorf("deleting by key: %d, want 2 (id 1 was already gone)", n)
+	}
+	if n := deleteWhere(t, db, "people", "group=9"); n != 0 {
+		t.Errorf("deleted %d with no matches", n)
 	}
 }

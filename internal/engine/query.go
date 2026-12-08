@@ -73,6 +73,39 @@ func (db *DB) Query(ctx context.Context, name string, s Selector, offset, limit 
 	return res, nil
 }
 
+// DeleteWhere deletes every record of a collection that matches s and
+// returns how many it deleted. It's all one write: if anything fails,
+// nothing is deleted. The matches are found inside the write, so no other
+// write can change them in between.
+func (db *DB) DeleteWhere(ctx context.Context, name string, s Selector) (int, error) {
+	deleted := 0
+	err := db.Update(ctx, func(tx *Tx) error {
+		c, err := tx.Collection(name)
+		if err != nil {
+			return err
+		}
+		list, _ := s.Plan(c.PrimaryField, c.BucketCount)
+		size := 0
+		err = eachBucket(list, c.BucketCount, func(bucket uint32) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			n, sz, err := index.DeleteMatching(tx, buckets(c), bucket, s.Match)
+			deleted += n
+			size += sz
+			return err
+		})
+		if err != nil || deleted == 0 {
+			return err
+		}
+		return tx.db.catalog.AddCounts(tx, name, -int64(deleted), -int64(size))
+	})
+	if err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
 // eachBucket calls fn for each bucket in list, or for every bucket if
 // list is nil.
 func eachBucket(list []uint32, count uint32, fn func(bucket uint32) error) error {
