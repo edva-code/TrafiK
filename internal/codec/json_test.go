@@ -123,3 +123,22 @@ func TestIntakeRejectsBadJSON(t *testing.T) {
 		t.Errorf("want INVALID_JSON, got %v", err)
 	}
 }
+
+// Fields gives the canonical text of only the fields asked for.
+func TestFields(t *testing.T) {
+	raw := []byte(`{"id":"42","age":34.0,"tags":["a"],"name":"John","x":null}`)
+	got, err := Fields(raw, map[string]bool{"age": true, "name": true, "tags": true, "missing": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["age"] != "34" || got["name"] != "John" {
+		t.Errorf("Fields = %v, want age 34 and name John only", got)
+	}
+
+	if _, err := Fields([]byte(`{"id":`), map[string]bool{"id": true}); err == nil {
+		t.Error("broken JSON gave no error")
+	}
+	if _, err := Fields([]byte(`[1]`), map[string]bool{"id": true}); err == nil {
+		t.Error("an array gave no error")
+	}
+}

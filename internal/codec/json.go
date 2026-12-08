@@ -87,27 +87,61 @@ func Intake(body []byte) (Record, error) {
 		kinds:  make(map[string]jsontext.Kind),
 	}
 
-	// Walk the top level only: read a name, then its whole value in one go.
-	dec := jsontext.NewDecoder(bytes.NewReader(raw))
-	if _, err := dec.ReadToken(); err != nil { // the opening {
-		return Record{}, util.ErrInvalidJSON(err.Error())
-	}
-	for dec.PeekKind() != jsontext.KindEndObject {
-		tok, err := dec.ReadToken()
-		if err != nil {
-			return Record{}, util.ErrInvalidJSON(err.Error())
-		}
-		name := tok.String() // copy it now: the token is gone after the next read
-		value, err := dec.ReadValue()
-		if err != nil {
-			return Record{}, util.ErrInvalidJSON(err.Error())
-		}
+	err := eachField(raw, func(name string, value jsontext.Value) {
 		rec.kinds[name] = value.Kind()
 		if text, ok := Canonical(value); ok {
 			rec.Fields[name] = text
 		}
+	})
+	if err != nil {
+		return Record{}, util.ErrInvalidJSON(err.Error())
 	}
 	return rec, nil
+}
+
+// Fields reads the canonical text of just the named top-level fields of a
+// stored record, which is all a query needs to check it. Fields that are
+// missing, or are objects or arrays, are left out.
+func Fields(raw []byte, names map[string]bool) (map[string]string, error) {
+	out := make(map[string]string, len(names))
+	err := eachField(raw, func(name string, value jsontext.Value) {
+		if !names[name] {
+			return
+		}
+		if text, ok := Canonical(value); ok {
+			out[name] = text
+		}
+	})
+	if err != nil {
+		return nil, util.ErrCorrupt("stored record is not valid JSON: " + err.Error())
+	}
+	return out, nil
+}
+
+// eachField calls fn with the name and value of each top-level field of a
+// JSON object. It doesn't look inside the values, which keeps it quick.
+func eachField(raw []byte, fn func(name string, value jsontext.Value)) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	first, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	if first.Kind() != jsontext.KindBeginObject {
+		return errors.New("not a JSON object")
+	}
+	for dec.PeekKind() != jsontext.KindEndObject {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		name := tok.String() // copy it now: the token is gone after the next read
+		value, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		fn(name, value)
+	}
+	return nil
 }
 
 // Canonical gives the text we compare a JSON value by, so that values that
