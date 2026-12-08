@@ -19,19 +19,27 @@ import (
 // So & binds tighter than |: a=1&b=2|c=3 means (a=1&b=2)|c=3. Spaces are
 // never skipped: "name = John" is an error, "name=John Smith" is fine.
 
-// maxField is the longest field name allowed.
-const maxField = 255
+// Limits, so that no query can make the parser use too much time or stack.
+const (
+	maxField = 255  // longest field name
+	maxQuery = 8192 // longest query, in bytes
+	maxDepth = 64   // most parentheses open at once
+)
 
 // parser walks the query text one byte at a time. pos is where it is now,
 // counted in bytes from 0, and is what error messages report.
 type parser struct {
-	s   string
-	pos int
+	s     string
+	pos   int
+	depth int // parentheses open right now
 }
 
 // Parse reads a query. Any mistake gives 400 QUERY_SYNTAX with the
 // position of the byte where it went wrong.
 func Parse(s string) (Node, error) {
+	if len(s) > maxQuery {
+		return nil, util.ErrQuerySyntax(maxQuery, fmt.Sprintf("the query is longer than %d bytes", maxQuery))
+	}
 	p := &parser{s: s}
 	n, err := p.orExpr()
 	if err != nil {
@@ -99,7 +107,11 @@ func (p *parser) term() (Node, error) {
 	if p.next() != '(' {
 		return p.comparison()
 	}
+	if p.depth == maxDepth {
+		return nil, p.fail(fmt.Sprintf("more than %d parentheses inside each other", maxDepth))
+	}
 	p.pos++
+	p.depth++
 	n, err := p.orExpr()
 	if err != nil {
 		return nil, err
@@ -108,6 +120,7 @@ func (p *parser) term() (Node, error) {
 		return nil, p.fail("expected ')'")
 	}
 	p.pos++
+	p.depth--
 	return n, nil
 }
 
@@ -124,7 +137,13 @@ func (p *parser) comparison() (Node, error) {
 		p.pos = start
 		return nil, p.fail(fmt.Sprintf("field name is longer than %d bytes", maxField))
 	}
-	if p.next() != '=' {
+	switch p.next() {
+	case '.':
+		return nil, p.fail("dotted field names are not supported")
+	case '\\':
+		return nil, p.fail(`escapes (\) are not supported`)
+	case '=':
+	default:
 		return nil, p.fail("expected '=' after the field name")
 	}
 	p.pos++
@@ -132,6 +151,9 @@ func (p *parser) comparison() (Node, error) {
 	start = p.pos
 	for p.pos < len(p.s) && !isSpecial(p.s[p.pos]) {
 		p.pos++
+	}
+	if p.next() == '\\' {
+		return nil, p.fail(`escapes (\) are not supported`)
 	}
 	return Eq{Field: field, Value: p.s[start:p.pos]}, nil
 }
