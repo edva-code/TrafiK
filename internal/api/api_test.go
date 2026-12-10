@@ -42,15 +42,79 @@ func TestWrongMethodIsJSONAndKeepsAllow(t *testing.T) {
 	}
 }
 
-// T-API-01: every registered route has a handler.
-func TestRouteStubIsRegistered(t *testing.T) {
-	res := httptest.NewRecorder()
-	New(newTestDB(t, true), nil).ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/people", nil))
-
-	if res.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want %d", res.Code, http.StatusNotImplemented)
+// T-API-01: health works before recovery and reports readiness without a DB read.
+func TestHealthRoute(t *testing.T) {
+	for _, ready := range []bool{false, true} {
+		handler := New(newTestDB(t, ready), nil)
+		res := request(handler, http.MethodGet, "/health", "")
+		if res.Code != http.StatusOK {
+			t.Fatalf("ready=%t status=%d, want %d", ready, res.Code, http.StatusOK)
+		}
+		var body struct {
+			Status        string  `json:"status"`
+			Ready         bool    `json:"ready"`
+			UptimeSeconds float64 `json:"uptimeSeconds"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Ready != ready || body.UptimeSeconds < 0 {
+			t.Fatalf("ready=%t health response=%+v", ready, body)
+		}
+		wantStatus := "recovering"
+		if ready {
+			wantStatus = "ok"
+		}
+		if body.Status != wantStatus {
+			t.Fatalf("status=%q, want %q", body.Status, wantStatus)
+		}
 	}
-	assertJSONError(t, res, "NOT_IMPLEMENTED")
+}
+
+// T-API-01: stats reports DB and collection usage
+func TestStatsRoute(t *testing.T) {
+	handler := New(newTestDB(t, true), nil)
+	res := request(handler, http.MethodGet, "/stats", "")
+	var stats statsResponse
+	if err := json.Unmarshal(res.Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || stats.PageSize != 4096 || stats.PageCount != 2 ||
+		stats.CheckpointPending || len(stats.Collections) != 0 ||
+		stats.ReadersActive < 1 || stats.ReadersMax < stats.ReadersActive {
+		t.Fatalf("initial stats status=%d body=%+v", res.Code, stats)
+	}
+
+	res = request(handler, http.MethodPost, "/collections", `{"name":"people","bucketCount":1}`)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create collection status=%d body=%s", res.Code, res.Body)
+	}
+	for i := range 7 {
+		body := fmt.Sprintf(`{"id":"%d","value":%q}`, i, strings.Repeat("x", 600))
+		res = request(handler, http.MethodPost, "/people", body)
+		if res.Code != http.StatusCreated {
+			t.Fatalf("insert %d status=%d body=%s", i, res.Code, res.Body)
+		}
+	}
+	res = request(handler, http.MethodDelete, "/people?query=id%3D0", "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%s", res.Code, res.Body)
+	}
+
+	res = request(handler, http.MethodGet, "/stats", "")
+	if err := json.Unmarshal(res.Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || stats.PageCount != 4 || !stats.CheckpointPending ||
+		len(stats.Collections) != 1 {
+		t.Fatalf("stats status=%d body=%+v", res.Code, stats)
+	}
+	people := stats.Collections[0]
+	if people.Name != "people" || people.Records != 6 || people.Pages != 2 ||
+		people.Tombstones != 1 || people.LoadFactor <= 0.8 ||
+		people.Warning == "" || stats.ReadersMax < 1 {
+		t.Fatalf("people stats=%+v, readersMax=%d", people, stats.ReadersMax)
+	}
 }
 
 // T-API-01: collection and primary-index routes uses success envelopes.
@@ -177,6 +241,102 @@ func TestCollectionRouteErrors(t *testing.T) {
 	}
 }
 
+// T-API-01: record routes use engine CRUD
+func TestRecordRoutes(t *testing.T) {
+	handler := New(newTestDB(t, true), nil)
+	if res := request(handler, http.MethodPost, "/collections", `{"name":"people","bucketCount":1}`); res.Code != http.StatusCreated {
+		t.Fatalf("create collection status = %d: %s", res.Code, res.Body)
+	}
+
+	res := request(handler, http.MethodPost, "/people", `{"id":"a","value":1.00}`)
+	if res.Code != http.StatusCreated || res.Body.String() != `{"inserted":1,"primaryKey":"a"}` {
+		t.Fatalf("insert status=%d body=%s", res.Code, res.Body)
+	}
+
+	res = request(handler, http.MethodGet, "/people", "")
+	var page struct {
+		Total   int               `json:"total"`
+		Limit   int               `json:"limit"`
+		Offset  int               `json:"offset"`
+		Plan    string            `json:"plan"`
+		Records []json.RawMessage `json:"records"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || page.Total != 1 || page.Limit != 100 ||
+		page.Offset != 0 || page.Plan != "full-scan" || len(page.Records) != 1 ||
+		string(page.Records[0]) != `{"id":"a","value":1.00}` {
+		t.Fatalf("full-scan response status=%d page=%+v", res.Code, page)
+	}
+
+	res = request(handler, http.MethodGet, "/people?query=id%3Da&limit=1&offset=0", "")
+	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || page.Plan != "primary-index" || page.Total != 1 {
+		t.Fatalf("primary-index response status=%d page=%+v", res.Code, page)
+	}
+
+	res = request(handler, http.MethodPost, "/people", `{"id":"a"}`)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("duplicate insert status = %d, want %d", res.Code, http.StatusConflict)
+	}
+	assertJSONError(t, res, "DUPLICATE_KEY")
+
+	res = request(handler, http.MethodPut, "/people", `{"id":"a","value":2}`)
+	if res.Code != http.StatusOK || res.Body.String() != `{"updated":1,"primaryKey":"a"}` {
+		t.Fatalf("replace status=%d body=%s", res.Code, res.Body)
+	}
+
+	res = request(handler, http.MethodPut, "/people", `{"id":"missing"}`)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("replace missing status = %d, want %d", res.Code, http.StatusNotFound)
+	}
+	assertJSONError(t, res, "NO_RECORD")
+
+	res = request(handler, http.MethodDelete, "/people", "")
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("delete without query status = %d, want %d", res.Code, http.StatusBadRequest)
+	}
+	assertJSONError(t, res, "MISSING_QUERY")
+
+	res = request(handler, http.MethodDelete, "/people?query=value%3D2", "")
+	if res.Code != http.StatusOK || res.Body.String() != `{"deleted":1}` {
+		t.Fatalf("delete status=%d body=%s", res.Code, res.Body)
+	}
+	res = request(handler, http.MethodGet, "/people", "")
+	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 0 || len(page.Records) != 0 {
+		t.Fatalf("records remain after delete: %+v", page)
+	}
+}
+
+func TestRecordHandlersRejectInvalidQueryAndPaging(t *testing.T) {
+	handler := New(newTestDB(t, true), nil)
+	tests := []struct {
+		method, path string
+		code         string
+	}{
+		{http.MethodGet, "/people?query=bad", "QUERY_SYNTAX"},
+		{http.MethodGet, "/people?limit=", "INVALID_PARAMETER"},
+		{http.MethodGet, "/people?limit=0", "INVALID_PARAMETER"},
+		{http.MethodGet, "/people?limit=10001", "INVALID_PARAMETER"},
+		{http.MethodGet, "/people?offset=", "INVALID_PARAMETER"},
+		{http.MethodGet, "/people?offset=-1", "INVALID_PARAMETER"},
+		{http.MethodDelete, "/people?query=", "QUERY_SYNTAX"},
+	}
+	for _, tt := range tests {
+		res := request(handler, tt.method, tt.path, "")
+		if res.Code != http.StatusBadRequest {
+			t.Errorf("%s %s status = %d, want %d", tt.method, tt.path, res.Code, http.StatusBadRequest)
+		}
+		assertJSONError(t, res, tt.code)
+	}
+}
+
 // T-API-02: errors do not expose internal details.
 func TestWriteErrorUsesInternalForUnknownErrors(t *testing.T) {
 	res := httptest.NewRecorder()
@@ -248,15 +408,16 @@ func TestRecoverPanicsLogsStackAndReturnsInternal(t *testing.T) {
 func TestRequestBodyLimitAndMediaType(t *testing.T) {
 	handler := New(newTestDB(t, true), nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/people", strings.NewReader(strings.Repeat("x", maxRequestBody)))
+	path := "/collections/people/indexes"
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("x", maxRequestBody)))
 	req.Header.Set("Content-Type", "application/json")
 	res := httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
 	if res.Code != http.StatusNotImplemented {
-		t.Fatalf("body at limit status = %d, want route stub status %d", res.Code, http.StatusNotImplemented)
+		t.Fatalf("body at limit status = %d, want index stub status %d", res.Code, http.StatusNotImplemented)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/people", strings.NewReader(strings.Repeat("x", maxRequestBody+1)))
+	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("x", maxRequestBody+1)))
 	req.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
@@ -265,7 +426,7 @@ func TestRequestBodyLimitAndMediaType(t *testing.T) {
 	}
 	assertJSONError(t, res, "RECORD_TOO_LARGE")
 
-	req = httptest.NewRequest(http.MethodPost, "/people", strings.NewReader(`{"id":1}`))
+	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"id":1}`))
 	req.Header.Set("Content-Type", "text/plain")
 	res = httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
@@ -274,7 +435,7 @@ func TestRequestBodyLimitAndMediaType(t *testing.T) {
 	}
 	assertJSONError(t, res, "UNSUPPORTED_MEDIA_TYPE")
 
-	req = httptest.NewRequest(http.MethodPost, "/people", strings.NewReader(`{"id":1}`))
+	req = httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"id":1}`))
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	res = httptest.NewRecorder()
 	handler.ServeHTTP(res, req)

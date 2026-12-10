@@ -6,14 +6,16 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/edva-code/TrafiK/internal/engine"
 	"github.com/edva-code/TrafiK/internal/util"
 )
 
 type API struct {
-	db  *engine.DB
-	log *slog.Logger
+	db        *engine.DB
+	log       *slog.Logger
+	startedAt time.Time
 }
 
 // New registers the HTTP routes and returns the handler for the API.
@@ -21,21 +23,21 @@ func New(db *engine.DB, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.Default()
 	}
-	a := &API{db: db, log: log}
+	a := &API{db: db, log: log, startedAt: time.Now()}
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("GET /health", a.unimplemented)
-	mux.HandleFunc("GET /stats", a.unimplemented)
+	mux.HandleFunc("GET /health", a.health)
+	mux.HandleFunc("GET /stats", a.stats)
 	mux.HandleFunc("POST /collections", a.createCollection)
 	mux.HandleFunc("GET /collections", a.listCollections)
 	mux.HandleFunc("DELETE /collections/{name}", a.dropCollection)
 	mux.HandleFunc("GET /collections/{name}/indexes", a.listIndexes)
 	mux.HandleFunc("POST /collections/{name}/indexes", a.createIndex)
 	mux.HandleFunc("DELETE /collections/{name}/indexes/{field}", a.dropIndex)
-	mux.HandleFunc("POST /{collection}", a.unimplemented)
-	mux.HandleFunc("GET /{collection}", a.unimplemented)
-	mux.HandleFunc("PUT /{collection}", a.unimplemented)
-	mux.HandleFunc("DELETE /{collection}", a.unimplemented)
+	mux.HandleFunc("POST /{collection}", a.insertRecord)
+	mux.HandleFunc("GET /{collection}", a.queryRecords)
+	mux.HandleFunc("PUT /{collection}", a.replaceRecord)
+	mux.HandleFunc("DELETE /{collection}", a.deleteRecords)
 	mux.HandleFunc("/", a.notFound)
 
 	var handler http.Handler = a.rewriteMethodNotAllowed(mux)
@@ -46,8 +48,69 @@ func New(db *engine.DB, log *slog.Logger) http.Handler {
 	return a.requestLog(handler)
 }
 
-func (a *API) unimplemented(w http.ResponseWriter, _ *http.Request) {
-	a.respondError(w, util.ErrNotImplemented("this endpoint"))
+func (a *API) health(w http.ResponseWriter, _ *http.Request) {
+	ready := a.db != nil && a.db.Ready()
+	status := "recovering"
+	if ready {
+		status = "ok"
+	}
+	a.respondJSON(w, http.StatusOK, struct {
+		Status        string  `json:"status"`
+		Ready         bool    `json:"ready"`
+		UptimeSeconds float64 `json:"uptimeSeconds"`
+	}{
+		Status:        status,
+		Ready:         ready,
+		UptimeSeconds: time.Since(a.startedAt).Seconds(),
+	})
+}
+
+func (a *API) stats(w http.ResponseWriter, r *http.Request) {
+	stats, err := a.db.Stats(r.Context())
+	if err != nil {
+		a.respondError(w, err)
+		return
+	}
+	collections := make([]collectionStatsResponse, 0, len(stats.Collections))
+	for _, c := range stats.Collections {
+		item := collectionStatsResponse{
+			Name:       c.Name,
+			Records:    c.Records,
+			Pages:      c.Pages,
+			Tombstones: c.Tombstones,
+			LoadFactor: c.LoadFactor,
+		}
+		if c.LoadFactor > 0.8 {
+			item.Warning = "load factor exceeds 0.8"
+		}
+		collections = append(collections, item)
+	}
+	a.respondJSON(w, http.StatusOK, statsResponse{
+		PageSize:          stats.PageSize,
+		PageCount:         stats.PageCount,
+		CheckpointPending: stats.CheckpointPending,
+		Collections:       collections,
+		ReadersActive:     stats.ReadersActive,
+		ReadersMax:        stats.ReadersMax,
+	})
+}
+
+type statsResponse struct {
+	PageSize          uint32                    `json:"pageSize"`
+	PageCount         uint32                    `json:"pageCount"`
+	CheckpointPending bool                      `json:"checkpointPending"`
+	Collections       []collectionStatsResponse `json:"collections"`
+	ReadersActive     int64                     `json:"readersActive"`
+	ReadersMax        int64                     `json:"readersMax"`
+}
+
+type collectionStatsResponse struct {
+	Name       string  `json:"name"`
+	Records    uint64  `json:"records"`
+	Pages      uint64  `json:"pages"`
+	Tombstones uint64  `json:"tombstones"`
+	LoadFactor float64 `json:"loadFactor"`
+	Warning    string  `json:"warning,omitempty"`
 }
 
 func (a *API) notFound(w http.ResponseWriter, r *http.Request) {

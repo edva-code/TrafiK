@@ -38,6 +38,9 @@ type DB struct {
 	nextLSN uint64           // number for the next log entry
 	opts    Options
 	ready   atomic.Bool // false while the database is still starting up
+
+	readersActive atomic.Int64
+	readersMax    atomic.Int64
 }
 
 // Open opens (or creates) the database at path. It only locks the file and
@@ -125,6 +128,13 @@ func (db *DB) View(ctx context.Context, fn func(v *View) error) error {
 	}
 	db.mu.RLock()
 	defer db.mu.RUnlock() // deferred, so a panic in fn still unlocks
+	active := db.readersActive.Add(1)
+	defer db.readersActive.Add(-1)
+	for max := db.readersMax.Load(); active > max; max = db.readersMax.Load() {
+		if db.readersMax.CompareAndSwap(max, active) {
+			break
+		}
+	}
 	return fn(&View{db: db})
 }
 

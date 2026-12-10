@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/edva-code/TrafiK/internal/catalog"
 	"github.com/edva-code/TrafiK/internal/codec"
 	"github.com/edva-code/TrafiK/internal/engine"
 	"github.com/edva-code/TrafiK/internal/util"
@@ -44,7 +43,7 @@ func (a *API) createCollection(w http.ResponseWriter, r *http.Request) {
 		Collection collectionResponse `json:"collection"`
 	}{
 		Created:    1,
-		Collection: collectionView(c),
+		Collection: collectionView(c.Name, c.PrimaryField, c.BucketCount, c.RecordCount),
 	})
 }
 
@@ -56,7 +55,7 @@ func (a *API) listCollections(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]collectionResponse, 0, len(collections))
 	for _, c := range collections {
-		items = append(items, collectionView(c))
+		items = append(items, collectionView(c.Name, c.PrimaryField, c.BucketCount, c.RecordCount))
 	}
 	setRequestLogFields(r, "", len(items))
 	a.respondJSON(w, http.StatusOK, struct {
@@ -109,12 +108,12 @@ func (a *API) dropIndex(w http.ResponseWriter, r *http.Request) {
 	a.respondError(w, util.ErrNotImplemented("secondary indexes"))
 }
 
-func collectionView(c catalog.Collection) collectionResponse {
+func collectionView(name, primaryField string, bucketCount uint32, recordCount uint64) collectionResponse {
 	return collectionResponse{
-		Name:         c.Name,
-		PrimaryField: c.PrimaryField,
-		BucketCount:  c.BucketCount,
-		RecordCount:  c.RecordCount,
+		Name:         name,
+		PrimaryField: primaryField,
+		BucketCount:  bucketCount,
+		RecordCount:  recordCount,
 	}
 }
 
@@ -141,11 +140,13 @@ func decodeJSON(r *http.Request, dst any) error {
 	return nil
 }
 
-func (a *API) collection(r *http.Request, name string) (catalog.Collection, error) {
-	var c catalog.Collection
+func (a *API) collection(r *http.Request, name string) (collectionResponse, error) {
+	var c collectionResponse
 	err := a.db.View(r.Context(), func(v *engine.View) error {
-		var err error
-		c, err = v.Collection(name)
+		info, err := v.Collection(name)
+		if err == nil {
+			c = collectionView(info.Name, info.PrimaryField, info.BucketCount, info.RecordCount)
+		}
 		return err
 	})
 	return c, err

@@ -116,3 +116,19 @@ func ScanAll(src storage.PageSource, b Buckets, fn func(e codec.Entry) error) er
 	}
 	return nil
 }
+
+// CountPages counts the number of pages and tombstones in a collection's
+// buckets. It does not count outside pages.
+func CountPages(src storage.PageSource, b Buckets) (pages, tombstones uint64, err error) {
+	for bucket := range b.Count {
+		err = chain(src, b.Base+bucket, func(p *storage.Page) (bool, error) {
+			pages++
+			tombstones += uint64(p.TombstoneCount())
+			return false, nil
+		})
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	return pages, tombstones, nil
+}
