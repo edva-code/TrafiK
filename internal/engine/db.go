@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/edva-code/TrafiK/internal/catalog"
 	"github.com/edva-code/TrafiK/internal/storage"
@@ -18,10 +19,12 @@ import (
 
 // Options are the settings for opening a database.
 type Options struct {
-	PageSize        uint32     // only used when the database is created; 0 = default
-	CheckpointBytes int64      // log size that triggers a checkpoint; 0 = default
-	NoSync          bool       // skip flushing to disk; for fast tests only
-	Hooks           *wal.Hooks // make log writes fail; tests only
+	PageSize        uint32        // only used when the database is created; 0 = default
+	CheckpointBytes int64         // log size that triggers a checkpoint; 0 = default
+	DemoReadDelay   time.Duration // add a delay to reads; tests only
+	SerializeReads  bool          // take the write lock for reads; tests only
+	NoSync          bool          // skip flushing to disk; for fast tests only
+	Hooks           *wal.Hooks    // make log writes fail; tests only
 }
 
 // DB is an open database.
@@ -121,18 +124,33 @@ func (db *DB) check(ctx context.Context) error {
 	return nil
 }
 
-// View runs fn as a read. Other reads may run at the same time; writes wait.
+// View runs fn as a read. Other reads may run at the same time unless
+// SerializeReads is set; writes wait.
 func (db *DB) View(ctx context.Context, fn func(v *View) error) error {
 	if err := db.check(ctx); err != nil {
 		return err
 	}
-	db.mu.RLock()
-	defer db.mu.RUnlock() // deferred, so a panic in fn still unlocks
+	if db.opts.SerializeReads {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+	} else {
+		db.mu.RLock()
+		defer db.mu.RUnlock() // deferred, so a panic in fn still unlocks
+	}
 	active := db.readersActive.Add(1)
 	defer db.readersActive.Add(-1)
 	for max := db.readersMax.Load(); active > max; max = db.readersMax.Load() {
 		if db.readersMax.CompareAndSwap(max, active) {
 			break
+		}
+	}
+	if delay := db.opts.DemoReadDelay; delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
 		}
 	}
 	return fn(&View{db: db})

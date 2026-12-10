@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/edva-code/TrafiK/internal/engine"
 	"github.com/edva-code/TrafiK/internal/util"
@@ -241,6 +244,31 @@ func TestCollectionRouteErrors(t *testing.T) {
 	}
 }
 
+// T-API-02: record and collection validation errors reach clients over HTTP
+func TestAPIValidationErrorCodes(t *testing.T) {
+	handler := New(newTestDB(t, true), nil)
+	if res := request(handler, http.MethodPost, "/collections", `{"name":"people"}`); res.Code != http.StatusCreated {
+		t.Fatalf("create collection status=%d body=%s", res.Code, res.Body)
+	}
+
+	tests := []struct {
+		method, path, body string
+		status             int
+		code               string
+	}{
+		{http.MethodPost, "/people", `{"value":1}`, http.StatusBadRequest, "MISSING_KEY"},
+		{http.MethodPost, "/people", `{"id":true}`, http.StatusBadRequest, "INVALID_KEY"},
+		{http.MethodPost, "/collections", `{"name":"bad name"}`, http.StatusBadRequest, "INVALID_NAME"},
+	}
+	for _, tt := range tests {
+		res := request(handler, tt.method, tt.path, tt.body)
+		if res.Code != tt.status {
+			t.Errorf("%s %s status=%d, want %d", tt.method, tt.path, res.Code, tt.status)
+		}
+		assertJSONError(t, res, tt.code)
+	}
+}
+
 // T-API-01: record routes use engine CRUD
 func TestRecordRoutes(t *testing.T) {
 	handler := New(newTestDB(t, true), nil)
@@ -380,8 +408,17 @@ func TestReadyGateAllowsHealth(t *testing.T) {
 
 	res = httptest.NewRecorder()
 	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/health", nil))
-	if res.Code != http.StatusNotImplemented {
-		t.Fatalf("/health status = %d, want route stub status %d", res.Code, http.StatusNotImplemented)
+	if res.Code != http.StatusOK {
+		t.Fatalf("/health status = %d, want route stub status %d", res.Code, http.StatusOK)
+	}
+	var health struct {
+		Ready bool `json:"ready"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if health.Ready {
+		t.Fatal("/health reports ready while recovery is incomplete")
 	}
 }
 
@@ -402,6 +439,24 @@ func TestRecoverPanicsLogsStackAndReturnsInternal(t *testing.T) {
 	if !strings.Contains(logs.String(), "stack=") || !strings.Contains(logs.String(), "test panic") {
 		t.Fatalf("panic log lacks panic or stack: %s", logs.String())
 	}
+}
+
+// T-API-02: collection limit errors keep their HTTP status and code.
+func TestLimitReachedOverHTTP(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	db := newTestDB(t, true)
+	for i := 0; i < 4096; i++ {
+		if _, err := db.CreateCollection(context.Background(), fmt.Sprintf("c%d", i), "id", 1); err != nil {
+			t.Fatalf("seed collection %d: %v", i, err)
+		}
+	}
+
+	handler := New(db, logger)
+	res := request(handler, http.MethodPost, "/collections", `{"name":"c4096","bucketCount":1}`)
+	if res.Code != http.StatusInsufficientStorage {
+		t.Fatalf("collection limit status=%d, want %d: %s", res.Code, http.StatusInsufficientStorage, res.Body)
+	}
+	assertJSONError(t, res, "LIMIT_REACHED")
 }
 
 // T-API-03: request bodies capped, JSON media types are accepted.
@@ -441,6 +496,70 @@ func TestRequestBodyLimitAndMediaType(t *testing.T) {
 	handler.ServeHTTP(res, req)
 	if res.Code != http.StatusNotImplemented {
 		t.Fatalf("JSON media type status = %d, want route stub status %d", res.Code, http.StatusNotImplemented)
+	}
+}
+
+// T-API-06: 64 simultaneous HTTP requests all receive a response.
+func TestConcurrentConnectionsAllReceiveResponses(t *testing.T) {
+	handler := New(newTestDB(t, true), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	const connections = 64
+	arrived := make(chan struct{}, connections)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		<-release
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		releaseAll()
+		server.Close()
+	})
+	transport := &http.Transport{MaxConnsPerHost: connections, MaxIdleConnsPerHost: connections}
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	t.Cleanup(transport.CloseIdleConnections)
+
+	errs := make(chan error, connections)
+	var wg sync.WaitGroup
+	for range connections {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := client.Get(server.URL + "/stats")
+			if err != nil {
+				errs <- err
+				return
+			}
+			_, readErr := io.Copy(io.Discard, res.Body)
+			closeErr := res.Body.Close()
+			if readErr != nil {
+				errs <- readErr
+			} else if closeErr != nil {
+				errs <- closeErr
+			} else if res.StatusCode != http.StatusOK {
+				errs <- fmt.Errorf("GET /stats returned %d", res.StatusCode)
+			}
+		}()
+	}
+
+	timeout := time.NewTimer(10 * time.Second)
+	defer timeout.Stop()
+	for i := 0; i < connections; i++ {
+		select {
+		case <-arrived:
+		case <-timeout.C:
+			releaseAll()
+			wg.Wait()
+			t.Fatalf("only %d of %d requests reached the server concurrently", i, connections)
+		}
+	}
+	releaseAll()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
 	}
 }
 
