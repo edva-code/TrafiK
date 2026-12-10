@@ -115,7 +115,12 @@ func TestServeGracefulShutdown(t *testing.T) {
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("create collection status=%d", res.StatusCode)
 	}
-	_ = res.Body.Close()
+	if _, err := io.Copy(io.Discard, res.Body); err != nil {
+		t.Fatal(err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 	res, err = client.Post(baseURL+"/people", "application/json", strings.NewReader(`{"id":"one","value":"persisted"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +128,12 @@ func TestServeGracefulShutdown(t *testing.T) {
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("insert record status=%d", res.StatusCode)
 	}
-	_ = res.Body.Close()
+	if _, err := io.Copy(io.Discard, res.Body); err != nil {
+		t.Fatal(err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	cancel()
 	select {

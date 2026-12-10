@@ -566,6 +566,9 @@ func TestConcurrentConnectionsAllReceiveResponses(t *testing.T) {
 // T-API-10: unsupported and repeated parameters are rejected before handlers.
 func TestStrictURLParams(t *testing.T) {
 	handler := New(newTestDB(t, true), nil)
+	if res := request(handler, http.MethodPost, "/collections", `{"name":"people"}`); res.Code != http.StatusCreated {
+		t.Fatalf("create collection status=%d body=%s", res.Code, res.Body)
+	}
 	tests := []struct {
 		target string
 		method string
@@ -574,7 +577,7 @@ func TestStrictURLParams(t *testing.T) {
 	}{
 		{"/people?unknown=1", http.MethodGet, http.StatusBadRequest, "INVALID_PARAMETER"},
 		{"/people?query=id%3D1&query=id%3D2", http.MethodGet, http.StatusBadRequest, "INVALID_PARAMETER"},
-		{"/people?query=id%3D1&limit=1&offset=0", http.MethodGet, http.StatusNotImplemented, "NOT_IMPLEMENTED"},
+		{"/people?query=id%3D1&limit=1&offset=0", http.MethodGet, http.StatusOK, ""},
 		{"/people?query=id%3D1&offset=0", http.MethodDelete, http.StatusBadRequest, "INVALID_PARAMETER"},
 		{"/people?unknown=1", http.MethodPatch, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED"},
 		{"/people/42?unknown=1", http.MethodGet, http.StatusNotFound, "NOT_FOUND"},
@@ -585,7 +588,9 @@ func TestStrictURLParams(t *testing.T) {
 		if res.Code != tt.status {
 			t.Errorf("%s status = %d, want %d", tt.target, res.Code, tt.status)
 		}
-		assertJSONError(t, res, tt.code)
+		if tt.code != "" {
+			assertJSONError(t, res, tt.code)
+		}
 	}
 }
 

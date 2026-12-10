@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/edva-code/TrafiK/internal/engine"
@@ -38,7 +39,7 @@ func New(db *engine.DB, log *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /{collection}", a.queryRecords)
 	mux.HandleFunc("PUT /{collection}", a.replaceRecord)
 	mux.HandleFunc("DELETE /{collection}", a.deleteRecords)
-	mux.HandleFunc("/", a.notFound)
+	mux.HandleFunc("/", a.routeFallback)
 
 	var handler http.Handler = a.rewriteMethodNotAllowed(mux)
 	handler = a.strictURLParams(handler)
@@ -113,8 +114,52 @@ type collectionStatsResponse struct {
 	Warning    string  `json:"warning,omitempty"`
 }
 
-func (a *API) notFound(w http.ResponseWriter, r *http.Request) {
+func (a *API) routeFallback(w http.ResponseWriter, r *http.Request) {
+	if methods, ok := methodsForPath(r.URL.Path); ok {
+		for _, method := range methods {
+			if r.Method == method {
+				a.respondError(w, util.ErrNotFound(r.URL.Path))
+				return
+			}
+		}
+		w.Header().Set("Allow", strings.Join(methods, ", "))
+		a.respondError(w, util.ErrMethodNotAllowed(r.Method))
+		return
+	}
 	a.respondError(w, util.ErrNotFound(r.URL.Path))
+}
+
+func methodsForPath(path string) ([]string, bool) {
+	if path != "/" && strings.HasSuffix(path, "/") {
+		return nil, false
+	}
+	parts := pathParts(path)
+	if len(parts) == 1 {
+		switch parts[0] {
+		case "health", "stats":
+			return []string{http.MethodGet, http.MethodHead}, true
+		case "collections":
+			return []string{http.MethodGet, http.MethodHead, http.MethodPost}, true
+		default:
+			return []string{
+				http.MethodGet,
+				http.MethodHead,
+				http.MethodPost,
+				http.MethodPut,
+				http.MethodDelete,
+			}, true
+		}
+	}
+	if len(parts) == 2 && parts[0] == "collections" {
+		return []string{http.MethodDelete}, true
+	}
+	if len(parts) == 3 && parts[0] == "collections" && parts[2] == "indexes" {
+		return []string{http.MethodGet, http.MethodHead, http.MethodPost}, true
+	}
+	if len(parts) == 4 && parts[0] == "collections" && parts[2] == "indexes" {
+		return []string{http.MethodDelete}, true
+	}
+	return nil, false
 }
 
 func (a *API) rewriteMethodNotAllowed(next http.Handler) http.Handler {
