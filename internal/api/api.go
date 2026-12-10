@@ -42,7 +42,12 @@ func New(db *engine.DB, log *slog.Logger) http.Handler {
 	}
 	mux.HandleFunc("/", a.notFound)
 
-	return a.rewriteMethodNotAllowed(mux)
+	var handler http.Handler = a.rewriteMethodNotAllowed(mux)
+	handler = a.strictURLParams(handler)
+	handler = a.limitBody(handler)
+	handler = a.readyGate(handler)
+	handler = a.recoverPanics(handler)
+	return a.requestLog(handler)
 }
 
 func (a *API) unimplemented(w http.ResponseWriter, _ *http.Request) {
