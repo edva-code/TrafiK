@@ -45,12 +45,136 @@ func TestWrongMethodIsJSONAndKeepsAllow(t *testing.T) {
 // T-API-01: every registered route has a handler.
 func TestRouteStubIsRegistered(t *testing.T) {
 	res := httptest.NewRecorder()
-	New(newTestDB(t, true), nil).ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/collections", nil))
+	New(newTestDB(t, true), nil).ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/people", nil))
 
 	if res.Code != http.StatusNotImplemented {
 		t.Fatalf("status = %d, want %d", res.Code, http.StatusNotImplemented)
 	}
 	assertJSONError(t, res, "NOT_IMPLEMENTED")
+}
+
+// T-API-01: collection and primary-index routes uses success envelopes.
+func TestCollectionRoutes(t *testing.T) {
+	handler := New(newTestDB(t, true), nil)
+
+	res := request(handler, http.MethodPost, "/collections", `{"name":"people","primaryField":"id","bucketCount":1}`)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want %d: %s", res.Code, http.StatusCreated, res.Body)
+	}
+	var created struct {
+		Created    int `json:"created"`
+		Collection struct {
+			Name         string `json:"name"`
+			PrimaryField string `json:"primaryField"`
+			BucketCount  uint32 `json:"bucketCount"`
+			RecordCount  uint64 `json:"recordCount"`
+		} `json:"collection"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Created != 1 || created.Collection.Name != "people" ||
+		created.Collection.PrimaryField != "id" || created.Collection.BucketCount != 1 ||
+		created.Collection.RecordCount != 0 {
+		t.Fatalf("create response = %+v", created)
+	}
+
+	res = request(handler, http.MethodGet, "/collections", "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want %d: %s", res.Code, http.StatusOK, res.Body)
+	}
+	var listed struct {
+		Collections []struct {
+			Name string `json:"name"`
+		} `json:"collections"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Collections) != 1 || listed.Collections[0].Name != "people" {
+		t.Fatalf("list response = %+v", listed)
+	}
+
+	res = request(handler, http.MethodGet, "/collections/people/indexes", "")
+	var indexes struct {
+		Indexes []indexResponse `json:"indexes"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &indexes); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || len(indexes.Indexes) != 1 ||
+		indexes.Indexes[0].Field != "id" || !indexes.Indexes[0].IsPrimary {
+		t.Fatalf("indexes response status=%d body=%s", res.Code, res.Body)
+	}
+
+	res = request(handler, http.MethodPost, "/collections/people/indexes", `{}`)
+	if res.Code != http.StatusNotImplemented {
+		t.Fatalf("create index status = %d, want %d", res.Code, http.StatusNotImplemented)
+	}
+	assertJSONError(t, res, "NOT_IMPLEMENTED")
+
+	res = request(handler, http.MethodDelete, "/collections/people/indexes/id", "")
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("drop primary index status = %d, want %d", res.Code, http.StatusBadRequest)
+	}
+	assertJSONError(t, res, "INVALID_PARAMETER")
+
+	res = request(handler, http.MethodDelete, "/collections/people/indexes/email", "")
+	if res.Code != http.StatusNotImplemented {
+		t.Fatalf("drop secondary index status = %d, want %d", res.Code, http.StatusNotImplemented)
+	}
+	assertJSONError(t, res, "NOT_IMPLEMENTED")
+
+	res = request(handler, http.MethodDelete, "/collections/people", "")
+	if res.Code != http.StatusOK || res.Body.String() != `{"deleted":1}` {
+		t.Fatalf("drop response status=%d body=%s", res.Code, res.Body)
+	}
+	res = request(handler, http.MethodGet, "/collections", "")
+	if res.Code != http.StatusOK || res.Body.String() != `{"collections":[]}` {
+		t.Fatalf("list after drop status=%d body=%s", res.Code, res.Body)
+	}
+}
+
+// T-API-02: malformed, duplicate, and unknown collection fields are rejected.
+func TestCreateCollectionRejectsInvalidJSON(t *testing.T) {
+	handler := New(newTestDB(t, true), nil)
+	for _, body := range []string{
+		`{"name":"people","name":"users"}`,
+		`{"name":"people","unknown":true}`,
+		`[]`,
+		`{"name":"people"} {}`,
+	} {
+		res := request(handler, http.MethodPost, "/collections", body)
+		if res.Code != http.StatusBadRequest {
+			t.Errorf("body %q status = %d, want %d", body, res.Code, http.StatusBadRequest)
+		}
+		assertJSONError(t, res, "INVALID_JSON")
+	}
+}
+
+// T-API-01: catalog errors keep intended HTTP status and code.
+func TestCollectionRouteErrors(t *testing.T) {
+	handler := New(newTestDB(t, true), nil)
+	tests := []struct {
+		method, path, body string
+		status             int
+		code               string
+	}{
+		{http.MethodPost, "/collections", `{"name":"people"}`, http.StatusCreated, ""},
+		{http.MethodPost, "/collections", `{"name":"people"}`, http.StatusConflict, "ALREADY_EXISTS"},
+		{http.MethodDelete, "/collections/missing", "", http.StatusNotFound, "NO_COLLECTION"},
+		{http.MethodGet, "/collections/missing/indexes", "", http.StatusNotFound, "NO_COLLECTION"},
+		{http.MethodDelete, "/collections/missing/indexes/id", "", http.StatusNotFound, "NO_COLLECTION"},
+	}
+	for _, tt := range tests {
+		res := request(handler, tt.method, tt.path, tt.body)
+		if res.Code != tt.status {
+			t.Errorf("%s %s status = %d, want %d", tt.method, tt.path, res.Code, tt.status)
+		}
+		if tt.code != "" {
+			assertJSONError(t, res, tt.code)
+		}
+	}
 }
 
 // T-API-02: errors do not expose internal details.
@@ -235,6 +359,16 @@ func newTestDB(t *testing.T, ready bool) *engine.DB {
 		}
 	})
 	return db
+}
+
+func request(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	res := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	handler.ServeHTTP(res, req)
+	return res
 }
 
 func assertJSONError(t *testing.T, res *httptest.ResponseRecorder, wantCode string) {

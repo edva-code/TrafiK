@@ -24,22 +24,18 @@ func New(db *engine.DB, log *slog.Logger) http.Handler {
 	a := &API{db: db, log: log}
 	mux := http.NewServeMux()
 
-	for _, pattern := range []string{
-		"GET /health",
-		"GET /stats",
-		"POST /collections",
-		"GET /collections",
-		"DELETE /collections/{name}",
-		"GET /collections/{name}/indexes",
-		"POST /collections/{name}/indexes",
-		"DELETE /collections/{name}/indexes/{field}",
-		"POST /{collection}",
-		"GET /{collection}",
-		"PUT /{collection}",
-		"DELETE /{collection}",
-	} {
-		mux.HandleFunc(pattern, a.unimplemented)
-	}
+	mux.HandleFunc("GET /health", a.unimplemented)
+	mux.HandleFunc("GET /stats", a.unimplemented)
+	mux.HandleFunc("POST /collections", a.createCollection)
+	mux.HandleFunc("GET /collections", a.listCollections)
+	mux.HandleFunc("DELETE /collections/{name}", a.dropCollection)
+	mux.HandleFunc("GET /collections/{name}/indexes", a.listIndexes)
+	mux.HandleFunc("POST /collections/{name}/indexes", a.createIndex)
+	mux.HandleFunc("DELETE /collections/{name}/indexes/{field}", a.dropIndex)
+	mux.HandleFunc("POST /{collection}", a.unimplemented)
+	mux.HandleFunc("GET /{collection}", a.unimplemented)
+	mux.HandleFunc("PUT /{collection}", a.unimplemented)
+	mux.HandleFunc("DELETE /{collection}", a.unimplemented)
 	mux.HandleFunc("/", a.notFound)
 
 	var handler http.Handler = a.rewriteMethodNotAllowed(mux)
