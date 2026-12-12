@@ -44,6 +44,7 @@ type DB struct {
 
 	readersActive atomic.Int64
 	readersMax    atomic.Int64
+	onReadLocked  func() // tests only: runs inside every read, after the lock is taken
 }
 
 // Open opens (or creates) the database at path. It only locks the file and
@@ -143,6 +144,9 @@ func (db *DB) View(ctx context.Context, fn func(v *View) error) error {
 		if db.readersMax.CompareAndSwap(max, active) {
 			break
 		}
+	}
+	if db.onReadLocked != nil {
+		db.onReadLocked()
 	}
 	if delay := db.opts.DemoReadDelay; delay > 0 {
 		timer := time.NewTimer(delay)
