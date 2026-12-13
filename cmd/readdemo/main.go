@@ -35,6 +35,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "-records must be a positive multiple of 100")
 		os.Exit(2)
 	}
+	if *n < 1 {
+		fmt.Fprintln(os.Stderr, "-readers must be at least 1")
+		os.Exit(2)
+	}
 	if err := run(*n, *records); err != nil {
 		fmt.Fprintln(os.Stderr, "readdemo:", err)
 		os.Exit(1)
@@ -96,13 +100,17 @@ type span struct {
 // race runs n full-scan reads at once, plus one delete halfway through if
 // withWrite is set, and returns when each started and ended.
 func race(n int, withWrite bool) ([]span, error) {
-	spans := make([]span, n, n+1)
+	size := n
+	if withWrite {
+		size++
+	}
+	spans := make([]span, size) // full length up front: no append while goroutines read spans
 	errs := make(chan error, n+1)
 	var wg sync.WaitGroup
 	t0 := time.Now()
 	for i := range n {
 		if withWrite && i == n/2 {
-			spans = append(spans, span{write: true})
+			spans[n].write = true
 			wg.Go(func() {
 				s := &spans[n]
 				s.start = time.Since(t0)

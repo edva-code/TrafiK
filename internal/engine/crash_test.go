@@ -85,6 +85,9 @@ func runCrash(t *testing.T, point, victim string) *DB {
 	if point == "" {
 		want = 0
 	}
+	if cmd.ProcessState == nil {
+		t.Fatalf("child did not start: %v", err)
+	}
 	if got := cmd.ProcessState.ExitCode(); got != want {
 		t.Fatalf("child exited with %d (%v), want %d:\n%s", got, err, want, out)
 	}
