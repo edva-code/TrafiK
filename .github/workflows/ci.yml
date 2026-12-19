@@ -10,13 +10,18 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The Go module lives in PSP_Database/.
+    defaults:
+      run:
+        working-directory: PSP_Database
     steps:
       - uses: actions/checkout@v7
 
       # Installs the Go version written in go.mod (1.27.4).
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: PSP_Database/go.mod
+          cache-dependency-path: PSP_Database/go.mod
 
       - name: Vet (finds common mistakes)
         run: go vet ./...
